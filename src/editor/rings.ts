@@ -1,0 +1,109 @@
+/**
+ * Ring templates: geometry of where a ring goes (on empty canvas, spiro on an
+ * atom, or fused onto a bond) and insertion into the molecule.
+ */
+import type { Molecule } from '../model/molecule';
+import { implicitHydrogens } from '../model/valence';
+import { BOND_LEN, add, angleOf, dot, fromAngle, perp, scale, sub } from '../geometry';
+import type { Vec } from '../geometry';
+import { MERGE_RADIUS, autoBondAngle, findAtomNear } from './actions';
+
+export type RingTool = 'ring3' | 'ring4' | 'ring5' | 'ring6' | 'ring7' | 'ring8' | 'benzene';
+export const RING_TOOLS: readonly RingTool[] = ['ring3', 'ring4', 'ring5', 'ring6', 'ring7', 'ring8', 'benzene'];
+
+export function ringSpec(tool: RingTool): { size: number; aromatic: boolean } {
+  return tool === 'benzene' ? { size: 6, aromatic: true } : { size: Number(tool.slice(4)), aromatic: false };
+}
+
+/** Where the user is pointing: an atom, a bond, or empty space. */
+export type RingTarget = { atomId: number } | { bondId: number } | { point: Vec };
+
+const circumradius = (n: number) => BOND_LEN / (2 * Math.sin(Math.PI / n));
+const apothem = (n: number) => BOND_LEN / (2 * Math.tan(Math.PI / n));
+
+function polygon(center: Vec, startAngle: number, step: number, n: number): Vec[] {
+  const r = circumradius(n);
+  return Array.from({ length: n }, (_, k) => add(center, fromAngle(startAngle + k * step, r)));
+}
+
+/** Vertex positions of a ring of size n placed at the target. */
+export function ringVertices(mol: Molecule, target: RingTarget, n: number): Vec[] {
+  const step = (2 * Math.PI) / n;
+
+  if ('bondId' in target) {
+    const b = mol.bonds.get(target.bondId)!;
+    const a1 = mol.atoms.get(b.a1)!;
+    const a2 = mol.atoms.get(b.a2)!;
+    const mid = scale(add(a1, a2), 0.5);
+    const nrm = perp(sub(a2, a1));
+    // Put the new ring on the side with fewer existing neighbours.
+    let side = 0;
+    for (const [a, partner] of [[a1, a2], [a2, a1]]) {
+      for (const o of mol.neighbors(a.id)) {
+        if (o.id === partner.id) continue;
+        const d = dot(sub(o, mid), nrm);
+        if (Math.abs(d) > 1e-6) side += Math.sign(d);
+      }
+    }
+    const s = side > 0 ? -1 : 1;
+    const center = add(mid, scale(nrm, s * apothem(n)));
+    const t1 = angleOf(sub(a1, center));
+    let d = angleOf(sub(a2, center)) - t1;
+    while (d > Math.PI) d -= 2 * Math.PI;
+    while (d < -Math.PI) d += 2 * Math.PI;
+    return polygon(center, t1, Math.sign(d) * step, n);
+  }
+
+  if ('atomId' in target) {
+    const a = mol.atoms.get(target.atomId)!;
+    const dir = mol.neighbors(a.id).length ? autoBondAngle(mol, a.id) : -Math.PI / 2;
+    const center = add(a, fromAngle(dir, circumradius(n)));
+    return polygon(center, dir + Math.PI, step, n);
+  }
+
+  // Free-standing ring centred on the point: pointy top (hexagon), flat top for 4/8.
+  const start = -Math.PI / 2 + (n % 4 === 0 ? Math.PI / n : 0);
+  return polygon(target.point, start, step, n);
+}
+
+/**
+ * Insert ring atoms/bonds, reusing atoms that already sit on a vertex.
+ * For aromatic rings `phase` selects which alternate bonds become double;
+ * a double bond is only placed where both atoms have a free valence.
+ * Returns the ring atom ids and how many double bonds were placed.
+ */
+function insertRing(mol: Molecule, verts: Vec[], aromatic: boolean, phase: number): { ids: number[]; doubles: number } {
+  const ids = verts.map((v) => (findAtomNear(mol, v, MERGE_RADIUS) ?? mol.addAtom('C', v.x, v.y)).id);
+  const n = ids.length;
+  for (let i = 0; i < n; i++) {
+    const a = ids[i];
+    const b = ids[(i + 1) % n];
+    if (!mol.findBond(a, b)) mol.addBond(a, b, 1);
+  }
+  let doubles = 0;
+  if (aromatic) {
+    for (let i = 0; i < n; i++) {
+      const bond = mol.findBond(ids[i], ids[(i + 1) % n])!;
+      if (bond.order === 2) doubles++;
+      if (i % 2 !== phase || bond.order !== 1 || bond.stereo !== 'none') continue;
+      if (implicitHydrogens(mol, bond.a1) >= 1 && implicitHydrogens(mol, bond.a2) >= 1) {
+        bond.order = 2;
+        doubles++;
+      }
+    }
+  }
+  return { ids, doubles };
+}
+
+/** Add a ring at the target. Benzene picks the Kekulé phase that fits best. */
+export function addRing(mol: Molecule, target: RingTarget, tool: RingTool): number[] {
+  const { size, aromatic } = ringSpec(tool);
+  const verts = ringVertices(mol, target, size);
+  let phase = 0;
+  if (aromatic) {
+    // Try both alternations on a scratch copy; keep the one with more C=C.
+    const score = (p: number) => insertRing(mol.clone(), verts, true, p).doubles;
+    phase = score(1) > score(0) ? 1 : 0;
+  }
+  return insertRing(mol, verts, aromatic, phase).ids;
+}

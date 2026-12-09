@@ -205,3 +205,26 @@ export function changeCharge(mol: Molecule, atomId: number, delta: number): void
   if (!a || a.label) return;
   a.charge += delta;
 }
+
+// ---------- selection ----------
+
+export function atomsInRect(mol: Molecule, a: Vec, b: Vec): number[] {
+  const [x0, x1] = [Math.min(a.x, b.x), Math.max(a.x, b.x)];
+  const [y0, y1] = [Math.min(a.y, b.y), Math.max(a.y, b.y)];
+  return [...mol.atoms.values()].filter((p) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1).map((p) => p.id);
+}
+
+export function moveAtoms(mol: Molecule, ids: Iterable<number>, d: Vec): void {
+  for (const id of ids) {
+    const a = mol.atoms.get(id);
+    if (a) {
+      a.x += d.x;
+      a.y += d.y;
+    }
+  }
+}
+
+/** Delete a set of atoms (and their bonds); neighbours left as bare isolated carbons go too. */
+export function eraseAtoms(mol: Molecule, ids: Iterable<number>): void {
+  for (const id of [...ids]) if (mol.atoms.has(id)) eraseAtom(mol, id);
+}

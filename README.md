@@ -16,7 +16,8 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 - [x] Phase 0 — molecule model, valence rules
 - [x] Phase 1 — SVG canvas, bond drawing (single/double/triple/wedge/hash), pan/zoom
 - [x] Phase 2 — atom & functional group labels, charges, periodic table
-- [ ] Phase 3 — ring templates
+- [x] Phase 3 — ring templates (3–8, benzene; spiro & fused with Kekulé fitting)
+- [x] Selection (click / Shift / rubber band, drag to move, Delete) & eraser tool
 - [ ] Phase 4 — selection, editing, undo/redo
 - [ ] Phase 5 — RDKit: formula, molecular weight
 - [ ] Phase 6 — import/export (MOL, SDF, SMILES, SVG, PNG)
@@ -25,6 +26,9 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 
 | Action | Result |
 |---|---|
+| `V` select tool | Click / Shift-click / drag a rectangle; drag selected to move; `Delete` removes; `Ctrl+A`, `Esc` |
+| `E` eraser | Click or drag over atoms/bonds to erase |
+| Ring tools | Click empty canvas to place, atom for spiro, bond to fuse (dashed preview) |
 | Click empty canvas | New bond |
 | Click atom | Grow bond in automatic (zig-zag) direction |
 | Drag | Bond in 30° steps; drop on an atom to connect |

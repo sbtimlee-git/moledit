@@ -1,6 +1,6 @@
 /**
  * Interactive SVG editor: maps pointer/keyboard input onto drawing actions,
- * manages pan/zoom and re-renders the molecule.
+ * manages pan/zoom, selection and re-renders the molecule.
  */
 import { Molecule } from '../model/molecule';
 import { angleOf, dist, fromAngle, add, snapAngle, sub } from '../geometry';
@@ -12,23 +12,29 @@ import {
   addBondFromAtom,
   applyLabel,
   applyToolToBond,
+  atomsInRect,
   changeCharge,
   drawBond,
   eraseAtom,
+  eraseAtoms,
   eraseBond,
   findAtomNear,
   findBondNear,
+  moveAtoms,
   placeLabel,
   setAtomElement,
   startChain,
 } from './actions';
 import type { BondTool } from './actions';
+import { RING_TOOLS, addRing, ringSpec, ringVertices } from './rings';
+import type { RingTarget, RingTool } from './rings';
 
 /** Bond tools draw bonds; 'atom' stamps `atomElement`; 'label' opens a text box. */
-export type Tool = BondTool | 'atom' | 'label' | 'charge+' | 'charge-';
+export type Tool = BondTool | RingTool | 'atom' | 'label' | 'charge+' | 'charge-' | 'select' | 'eraser';
 
 const BOND_TOOLS: readonly string[] = ['single', 'double', 'triple', 'wedge', 'hash'];
 const isBondTool = (t: Tool): t is BondTool => BOND_TOOLS.includes(t);
+const isRingTool = (t: Tool): t is RingTool => (RING_TOOLS as readonly string[]).includes(t);
 
 /** Keys that set the element of the hovered atom (ChemDraw-style hotkeys). */
 const ELEMENT_KEYS: Record<string, string> = {
@@ -41,12 +47,16 @@ const ATOM_HIT_PX = 10;
 const BOND_HIT_PX = 6;
 const DRAG_THRESHOLD_PX = 4;
 
+/** What the current press gesture does. */
+type Mode = 'pan' | 'draw' | 'move' | 'rubber' | 'erase';
+
 interface Press {
+  mode: Mode;
   screen: Vec;
   model: Vec;
+  last: Vec;
   atomId?: number;
   bondId?: number;
-  pan: boolean;
   dragging: boolean;
   startView: { tx: number; ty: number };
 }
@@ -56,6 +66,8 @@ export class Editor {
   tool: Tool = 'single';
   /** Element placed by the 'atom' tool. */
   atomElement = 'O';
+  /** Selected atom ids (bonds are selected when both ends are). */
+  readonly selection = new Set<number>();
   /** Called after any structural change. */
   onChange: () => void = () => {};
 
@@ -67,8 +79,10 @@ export class Editor {
   private view = { tx: 0, ty: 0, k: 1.5 };
   private hoverAtom?: number;
   private hoverBond?: number;
+  private hoverPoint?: Vec;
   private press?: Press;
   private preview?: { from: Vec; to: Vec; fromAtom?: number };
+  private rubber?: { a: Vec; b: Vec };
   private spaceDown = false;
 
   constructor(svg: SVGSVGElement) {
@@ -80,7 +94,10 @@ export class Editor {
     svg.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     svg.addEventListener('pointermove', (e) => this.onPointerMove(e));
     svg.addEventListener('pointerup', (e) => this.onPointerUp(e));
-    svg.addEventListener('pointerleave', () => this.setHover(undefined, undefined));
+    svg.addEventListener('pointerleave', () => {
+      this.hoverPoint = undefined;
+      this.setHover(undefined, undefined, true);
+    });
     svg.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     svg.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', (e) => this.onKeyDown(e));
@@ -96,12 +113,30 @@ export class Editor {
   setTool(tool: Tool, element?: string): void {
     this.tool = tool;
     if (element) this.atomElement = element;
+    this.svg.classList.toggle('tool-select', tool === 'select');
+    this.svg.classList.toggle('tool-eraser', tool === 'eraser');
+    this.render();
   }
 
   clear(): void {
     this.mol = new Molecule();
+    this.selection.clear();
     this.hoverAtom = this.hoverBond = undefined;
     this.changed();
+  }
+
+  selectAll(): void {
+    for (const id of this.mol.atoms.keys()) this.selection.add(id);
+    this.render();
+  }
+
+  deleteSelection(): boolean {
+    if (!this.selection.size) return false;
+    eraseAtoms(this.mol, this.selection);
+    this.selection.clear();
+    this.hoverAtom = this.hoverBond = undefined;
+    this.changed();
+    return true;
   }
 
   /** Centre the structure (or the origin, if empty) in the viewport. */
@@ -140,6 +175,27 @@ export class Editor {
     return { bondId: bond?.id };
   }
 
+  /** Atoms covered by an atom/bond hit. */
+  private hitAtoms(h: { atomId?: number; bondId?: number }): number[] {
+    if (h.atomId !== undefined) return [h.atomId];
+    const b = h.bondId !== undefined ? this.mol.bonds.get(h.bondId) : undefined;
+    return b ? [b.a1, b.a2] : [];
+  }
+
+  /** Erase whatever is under the pointer; true if something was removed. */
+  private eraseAt(p: Vec): boolean {
+    const h = this.hit(p);
+    if (h.atomId !== undefined) eraseAtom(this.mol, h.atomId);
+    else if (h.bondId !== undefined) eraseBond(this.mol, h.bondId);
+    else return false;
+    this.pruneSelection();
+    return true;
+  }
+
+  private pruneSelection(): void {
+    for (const id of this.selection) if (!this.mol.atoms.has(id)) this.selection.delete(id);
+  }
+
   // ---------- pointer handling ----------
 
   private onPointerDown(e: PointerEvent): void {
@@ -147,11 +203,37 @@ export class Editor {
     this.svg.setPointerCapture(e.pointerId);
     const model = this.toModel(e);
     const pan = e.button === 1 || e.button === 2 || this.spaceDown;
+    const h = pan ? {} : this.hit(model);
+    let mode: Mode = 'draw';
+
+    if (pan) {
+      mode = 'pan';
+    } else if (this.tool === 'select') {
+      const ids = this.hitAtoms(h);
+      if (ids.length) {
+        const already = ids.every((id) => this.selection.has(id));
+        if (e.shiftKey && already) ids.forEach((id) => this.selection.delete(id));
+        else {
+          if (!already && !e.shiftKey) this.selection.clear();
+          ids.forEach((id) => this.selection.add(id));
+        }
+        mode = 'move';
+      } else {
+        if (!e.shiftKey) this.selection.clear();
+        mode = 'rubber';
+      }
+      this.render();
+    } else if (this.tool === 'eraser') {
+      mode = 'erase';
+      if (this.eraseAt(model)) this.changed();
+    }
+
     this.press = {
+      mode,
       screen: { x: e.clientX, y: e.clientY },
       model,
-      ...(pan ? {} : this.hit(model)),
-      pan,
+      last: model,
+      ...h,
       dragging: false,
       startView: { tx: this.view.tx, ty: this.view.ty },
     };
@@ -159,24 +241,39 @@ export class Editor {
 
   private onPointerMove(e: PointerEvent): void {
     const p = this.press;
+    const cur = this.toModel(e);
     if (!p) {
-      const h = this.hit(this.toModel(e));
-      this.setHover(h.atomId, h.bondId);
+      this.hoverPoint = cur;
+      const h = this.hit(cur);
+      this.setHover(h.atomId, h.bondId, isRingTool(this.tool));
       return;
     }
     const moved = dist(p.screen, { x: e.clientX, y: e.clientY });
-    if (p.pan) {
-      this.view.tx = p.startView.tx + e.clientX - p.screen.x;
-      this.view.ty = p.startView.ty + e.clientY - p.screen.y;
-      this.render();
-      return;
-    }
-    // Only bond and atom tools draw by dragging.
-    if (!isBondTool(this.tool) && this.tool !== 'atom') return;
     if (!p.dragging && moved < DRAG_THRESHOLD_PX) return;
     p.dragging = true;
-    this.preview = this.computePreview(p, this.toModel(e));
-    this.hoverAtom = this.hoverBond = undefined;
+
+    switch (p.mode) {
+      case 'pan':
+        this.view.tx = p.startView.tx + e.clientX - p.screen.x;
+        this.view.ty = p.startView.ty + e.clientY - p.screen.y;
+        break;
+      case 'move':
+        moveAtoms(this.mol, this.selection, sub(cur, p.last));
+        p.last = cur;
+        break;
+      case 'rubber':
+        this.rubber = { a: p.model, b: cur };
+        break;
+      case 'erase':
+        this.eraseAt(cur);
+        break;
+      case 'draw':
+        // Only bond and atom tools draw by dragging.
+        if (!isBondTool(this.tool) && this.tool !== 'atom') return;
+        this.preview = this.computePreview(p, cur);
+        this.hoverAtom = this.hoverBond = undefined;
+        break;
+    }
     this.render();
   }
 
@@ -193,8 +290,28 @@ export class Editor {
   private onPointerUp(e: PointerEvent): void {
     const p = this.press;
     this.press = undefined;
-    if (!p || p.pan) return;
+    if (!p || p.mode === 'pan') return;
 
+    if (p.mode === 'move') {
+      if (p.dragging) this.changed();
+    } else if (p.mode === 'rubber') {
+      if (this.rubber) atomsInRect(this.mol, this.rubber.a, this.rubber.b).forEach((id) => this.selection.add(id));
+      this.rubber = undefined;
+      this.render();
+    } else if (p.mode === 'erase') {
+      this.changed();
+    } else {
+      this.applyDraw(p);
+      this.pruneSelection();
+      this.changed();
+    }
+    this.preview = undefined;
+    const h = this.hit(this.toModel(e));
+    this.setHover(h.atomId, h.bondId, true);
+  }
+
+  /** Click or drag completed with a drawing tool. */
+  private applyDraw(p: Press): void {
     const tool = this.tool;
     if (p.dragging && this.preview) {
       const { from, to, fromAtom } = this.preview;
@@ -203,25 +320,29 @@ export class Editor {
       const bond = drawBond(this.mol, startId, to, isBondTool(tool) ? tool : 'single');
       // Atom tool: the newly created end atom gets the selected element.
       if (bond && tool === 'atom' && !before.has(bond.a2)) setAtomElement(this.mol, bond.a2, this.atomElement);
+    } else if (p.dragging) {
+      return; // drags with click-only tools do nothing
     } else if (isBondTool(tool)) {
       if (p.atomId !== undefined) addBondFromAtom(this.mol, p.atomId, tool);
       else if (p.bondId !== undefined) applyToolToBond(this.mol, p.bondId, tool);
       else startChain(this.mol, p.model, tool);
+    } else if (isRingTool(tool)) {
+      addRing(this.mol, this.ringTarget(p, p.model), tool);
     } else if (tool === 'atom') {
       if (p.atomId !== undefined) setAtomElement(this.mol, p.atomId, this.atomElement);
       else if (p.bondId === undefined) placeLabel(this.mol, p.model, this.atomElement);
     } else if (tool === 'label') {
       if (p.atomId !== undefined) this.openLabel({ atomId: p.atomId });
       else if (p.bondId === undefined) this.openLabel({ point: p.model });
-    } else if (p.atomId !== undefined) {
+    } else if ((tool === 'charge+' || tool === 'charge-') && p.atomId !== undefined) {
       changeCharge(this.mol, p.atomId, tool === 'charge+' ? 1 : -1);
     }
+  }
 
-    this.preview = undefined;
-    const h = this.hit(this.toModel(e));
-    this.hoverAtom = h.atomId;
-    this.hoverBond = h.bondId;
-    this.changed();
+  private ringTarget(h: { atomId?: number; bondId?: number }, point: Vec): RingTarget {
+    if (h.atomId !== undefined) return { atomId: h.atomId };
+    if (h.bondId !== undefined) return { bondId: h.bondId };
+    return { point };
   }
 
   private onWheel(e: WheelEvent): void {
@@ -243,8 +364,19 @@ export class Editor {
       e.preventDefault();
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      this.selectAll();
+      return;
+    }
+    if (e.key === 'Escape' && this.selection.size) {
+      this.selection.clear();
+      this.render();
+      return;
+    }
     const atomId = this.hoverAtom;
     if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (this.deleteSelection()) return;
       if (atomId !== undefined) eraseAtom(this.mol, atomId);
       else if (this.hoverBond !== undefined) eraseBond(this.mol, this.hoverBond);
       else return;
@@ -345,8 +477,8 @@ export class Editor {
 
   // ---------- rendering ----------
 
-  private setHover(atomId?: number, bondId?: number): void {
-    if (atomId === this.hoverAtom && bondId === this.hoverBond) return;
+  private setHover(atomId?: number, bondId?: number, force = false): void {
+    if (!force && atomId === this.hoverAtom && bondId === this.hoverBond) return;
     this.hoverAtom = atomId;
     this.hoverBond = bondId;
     this.render();
@@ -360,10 +492,23 @@ export class Editor {
   render(): void {
     const { tx, ty, k } = this.view;
     this.layer.setAttribute('transform', `translate(${tx} ${ty}) scale(${k})`);
+    // Ring tools preview where the ring would go instead of a hover highlight.
+    const ringTool = isRingTool(this.tool) && !this.press && this.hoverPoint;
+    const ghostRing = ringTool
+      ? ringVertices(
+          this.mol,
+          this.ringTarget({ atomId: this.hoverAtom, bondId: this.hoverBond }, this.hoverPoint!),
+          ringSpec(this.tool as RingTool).size,
+        )
+      : undefined;
     this.layer.innerHTML = renderMolecule(this.mol, {
-      hoverAtom: this.hoverAtom,
-      hoverBond: this.hoverBond,
+      hoverAtom: ringTool ? undefined : this.hoverAtom,
+      hoverBond: ringTool ? undefined : this.hoverBond,
+      hoverStyle: this.tool === 'eraser' ? 'erase' : 'normal',
       preview: this.preview,
+      selection: this.selection,
+      rubber: this.rubber,
+      ghostRing,
     });
   }
 }

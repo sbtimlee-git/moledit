@@ -14,6 +14,14 @@ export interface RenderState {
   hoverBond?: number;
   /** Ghost bond shown while dragging. */
   preview?: { from: Vec; to: Vec };
+  /** Hover colour: normal (blue) or eraser (red). */
+  hoverStyle?: 'normal' | 'erase';
+  /** Selected atom ids; a bond is selected when both ends are. */
+  selection?: ReadonlySet<number>;
+  /** Rubber-band selection rectangle corners. */
+  rubber?: { a: Vec; b: Vec };
+  /** Ghost ring vertices shown under a ring tool. */
+  ghostRing?: Vec[];
 }
 
 const DOUBLE_OFFSET = 6;
@@ -54,6 +62,13 @@ function doubleBondSide(mol: Molecule, b: Bond, n: Vec): number {
   const others2 = mol.neighbors(a2.id).filter((x) => x.id !== a1.id);
   // Terminal end on a branching atom (e.g. ketone C=O): centred, like ChemDraw.
   if ((others1.length === 0 && others2.length >= 2) || (others2.length === 0 && others1.length >= 2)) return 0;
+  // In a ring: always offset toward the ring centre.
+  const ring = smallestRingThrough(mol, b);
+  if (ring) {
+    const c = scale(ring.reduce((s, id) => add(s, mol.atoms.get(id)!), { x: 0, y: 0 }), 1 / ring.length);
+    const d = dot(sub(c, mid), n);
+    if (Math.abs(d) > 1e-6) return Math.sign(d);
+  }
   let side = 0;
   for (const o of [...others1, ...others2]) side += Math.sign(dot(sub(o, mid), n));
   if (side !== 0) return Math.sign(side);
@@ -104,14 +119,25 @@ function renderBond(mol: Molecule, b: Bond, layouts: Layouts): string {
 export function renderMolecule(mol: Molecule, state: RenderState = {}): string {
   const out: string[] = [];
 
-  // Hover highlights go underneath the structure.
+  // Selection and hover highlights go underneath the structure.
+  const sel = state.selection;
+  if (sel && sel.size) {
+    for (const b of mol.bonds.values()) {
+      if (sel.has(b.a1) && sel.has(b.a2)) out.push(line(mol.atoms.get(b.a1)!, mol.atoms.get(b.a2)!, 'sel-bond'));
+    }
+    for (const id of sel) {
+      const a = mol.atoms.get(id);
+      if (a) out.push(`<circle class="sel-atom" cx="${f(a.x)}" cy="${f(a.y)}" r="6"/>`);
+    }
+  }
+  const hv = state.hoverStyle === 'erase' ? ' erase' : '';
   if (state.hoverBond !== undefined) {
     const b = mol.bonds.get(state.hoverBond);
-    if (b) out.push(line(mol.atoms.get(b.a1)!, mol.atoms.get(b.a2)!, 'hover-bond'));
+    if (b) out.push(line(mol.atoms.get(b.a1)!, mol.atoms.get(b.a2)!, `hover-bond${hv}`));
   }
   if (state.hoverAtom !== undefined) {
     const a = mol.atoms.get(state.hoverAtom);
-    if (a) out.push(`<circle class="hover-atom" cx="${f(a.x)}" cy="${f(a.y)}" r="8"/>`);
+    if (a) out.push(`<circle class="hover-atom${hv}" cx="${f(a.x)}" cy="${f(a.y)}" r="8"/>`);
   }
 
   const layouts: Layouts = new Map();
@@ -132,5 +158,43 @@ export function renderMolecule(mol: Molecule, state: RenderState = {}): string {
     out.push(`<circle class="preview-end" cx="${f(state.preview.to.x)}" cy="${f(state.preview.to.y)}" r="3"/>`);
   }
 
+  if (state.ghostRing) {
+    const pts = state.ghostRing.map((p) => `${f(p.x)},${f(p.y)}`).join(' ');
+    out.push(`<polygon class="ghost-ring" points="${pts}"/>`);
+  }
+  if (state.rubber) {
+    const { a, b } = state.rubber;
+    out.push(
+      `<rect class="rubber" x="${f(Math.min(a.x, b.x))}" y="${f(Math.min(a.y, b.y))}" width="${f(Math.abs(a.x - b.x))}" height="${f(Math.abs(a.y - b.y))}"/>`,
+    );
+  }
+
   return out.join('');
+}
+
+/**
+ * Atoms of the smallest ring (≤ 8 atoms) containing bond b, found by BFS
+ * from a1 to a2 without using b itself. Undefined if b is not in a ring.
+ */
+export function smallestRingThrough(mol: Molecule, b: Bond, maxSize = 8): number[] | undefined {
+  const prev = new Map<number, number>([[b.a1, -1]]);
+  let frontier = [b.a1];
+  for (let depth = 1; depth < maxSize && frontier.length; depth++) {
+    const next: number[] = [];
+    for (const id of frontier) {
+      for (const nb of mol.neighbors(id)) {
+        if (id === b.a1 && nb.id === b.a2) continue; // skip the bond itself
+        if (prev.has(nb.id)) continue;
+        prev.set(nb.id, id);
+        if (nb.id === b.a2) {
+          const path = [b.a2];
+          for (let cur = id; cur !== -1; cur = prev.get(cur)!) path.push(cur);
+          return path;
+        }
+        next.push(nb.id);
+      }
+    }
+    frontier = next;
+  }
+  return undefined;
 }

@@ -33,6 +33,40 @@ const BOND_TOOLS: ToolDef[] = [
   },
 ];
 
+const EDIT_TOOLS: ToolDef[] = [
+  {
+    tool: 'select',
+    title: '선택 — 클릭/드래그 영역 선택, Shift로 추가, 선택한 것 드래그로 이동, Delete로 삭제',
+    key: 'V',
+    icon: svgIcon('<rect x="3" y="3" width="18" height="18" rx="1" stroke-dasharray="3 2.5"/><path class="fill" d="M9 8 L9 19 L12 16 L14.5 20.5 L16 19.7 L13.6 15.3 L17.5 15 Z"/>'),
+  },
+  {
+    tool: 'eraser',
+    title: '지우개 — 클릭하거나 드래그해서 지우기',
+    key: 'E',
+    icon: svgIcon('<path d="M14 4 L21 11 L11 21 L6 21 L3 18 Z"/><line x1="8.5" y1="9.5" x2="15.5" y2="16.5"/><line x1="11" y1="21" x2="21" y2="21"/>'),
+  },
+];
+
+/** Regular polygon icon; benzene gets an inner aromatic circle. */
+function ringIcon(n: number, aromatic = false): string {
+  const r = 9;
+  const start = -Math.PI / 2 + (n % 4 === 0 ? Math.PI / n : 0);
+  const pts = Array.from({ length: n }, (_, k) => {
+    const a = start + (2 * Math.PI * k) / n;
+    return `${(12 + r * Math.cos(a)).toFixed(1)},${(12 + r * Math.sin(a)).toFixed(1)}`;
+  }).join(' ');
+  return svgIcon(`<polygon points="${pts}"/>${aromatic ? '<circle cx="12" cy="12" r="5"/>' : ''}`);
+}
+
+const RING_NAMES: Record<number, string> = {
+  3: '사이클로프로판', 4: '사이클로뷰테인', 5: '사이클로펜테인', 6: '사이클로헥세인', 7: '사이클로헵테인', 8: '사이클로옥테인',
+};
+const RING_TOOL_DEFS: ToolDef[] = [
+  { tool: 'benzene' as Tool, title: '벤젠', icon: ringIcon(6, true) },
+  ...[3, 4, 5, 6, 7, 8].map((n) => ({ tool: `ring${n}` as Tool, title: RING_NAMES[n], icon: ringIcon(n) })),
+].map((t) => ({ ...t, title: `${t.title} — 빈 곳: 놓기 · 원자: spiro · 결합: 고리 융합` }));
+
 const QUICK_ELEMENTS = ['C', 'H', 'N', 'O', 'S', 'P', 'F', 'Cl', 'Br', 'I'];
 const ATOM_TOOLS: ToolDef[] = QUICK_ELEMENTS.map((el) => ({
   tool: 'atom',
@@ -60,7 +94,9 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
     </div>
   </header>
   <aside class="toolbar">
+    <div class="group">${EDIT_TOOLS.map(toolButton).join('')}</div>
     <div class="group">${BOND_TOOLS.map(toolButton).join('')}</div>
+    <div class="group">${RING_TOOL_DEFS.map(toolButton).join('')}</div>
     <div class="group">${ATOM_TOOLS.map(toolButton).join('')}
       <button class="tool" id="ptable-btn" data-tool="atom" title="주기율표에서 원소 선택"><span class="el" id="ptable-el">…</span></button>
     </div>
@@ -72,7 +108,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
   </main>
   <footer class="statusbar">
     <span id="counts"></span>
-    <span class="hint">원자 위에서 키 입력: C N O S P F I B H · L=Cl · R=Br · +/− 전하 · Enter 라벨 입력 · Delete 지우기 | 휠: 확대 · 우클릭/Space 드래그: 이동</span>
+    <span class="hint">V 선택 · E 지우개 · 원자 위에서 키 입력: C N O S P F I B H · L=Cl · R=Br · +/− 전하 · Enter 라벨 입력 · Delete 지우기 | 휠: 확대 · 우클릭/Space 드래그: 이동</span>
   </footer>
 `;
 
@@ -101,10 +137,10 @@ toolButtons.forEach((b) => {
 });
 selectTool('single');
 
-const KEYED = [...BOND_TOOLS, ...OTHER_TOOLS].filter((t) => t.key);
+const KEYED = [...EDIT_TOOLS, ...BOND_TOOLS, ...OTHER_TOOLS].filter((t) => t.key);
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
-  const t = KEYED.find((x) => x.key === e.key);
+  const t = KEYED.find((x) => x.key!.toLowerCase() === e.key.toLowerCase());
   if (t) selectTool(t.tool);
   if (e.key === 'Escape') ptable.hidden = true;
 });

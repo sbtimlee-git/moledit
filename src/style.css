@@ -14,7 +14,7 @@ html, body { margin: 0; height: 100%; }
 
 #app {
   display: grid;
-  grid-template-columns: 100px 1fr;
+  grid-template-columns: 144px 1fr;
   grid-template-rows: 44px 1fr 28px;
   grid-template-areas: 'top top' 'tools canvas' 'status status';
   height: 100vh;
@@ -55,7 +55,7 @@ html, body { margin: 0; height: 100%; }
 }
 .toolbar .group {
   display: grid;
-  grid-template-columns: repeat(2, 40px);
+  grid-template-columns: repeat(3, 40px);
   gap: 4px;
   justify-content: center;
   padding-bottom: 8px;
@@ -102,6 +102,14 @@ html, body { margin: 0; height: 100%; }
 #canvas .valence-error { fill: none; stroke: #e03131; stroke-width: 1.5; }
 #canvas .preview { stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 4 3; }
 #canvas .preview-end { fill: var(--accent); }
+#canvas .hover-bond.erase { stroke: #e03131; }
+#canvas .hover-atom.erase { fill: #e03131; }
+#canvas .sel-bond { stroke: var(--accent); stroke-opacity: 0.45; stroke-width: 6; stroke-linecap: round; }
+#canvas .sel-atom { fill: var(--accent); fill-opacity: 0.45; }
+#canvas .rubber { fill: rgba(42, 127, 255, 0.08); stroke: var(--accent); stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+#canvas .ghost-ring { fill: rgba(42, 127, 255, 0.06); stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 4 3; }
+#canvas.tool-select { cursor: default; }
+#canvas.tool-eraser { cursor: cell; }
 
 .statusbar {
   grid-area: status;

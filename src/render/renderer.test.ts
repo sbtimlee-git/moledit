@@ -36,3 +36,26 @@ describe('renderer', () => {
     expect(renderMolecule(m)).toContain('atom-label error');
   });
 });
+
+import { addRing } from '../editor/rings';
+import { smallestRingThrough } from './renderer';
+
+describe('ring double bonds', () => {
+  it('stay inside the ring even with a spiro ring attached', () => {
+    const m = new Molecule();
+    const ids = addRing(m, { point: { x: 0, y: 0 } }, 'benzene');
+    addRing(m, { atomId: ids[0] }, 'ring5');
+    const svg = renderMolecule(m);
+    // every inner (shortened) line of a benzene double bond lies closer to the centre than its bond
+    for (const b of m.bonds.values()) {
+      if (b.order !== 2) continue;
+      expect(smallestRingThrough(m, b)).toHaveLength(6);
+    }
+    const inner = [...svg.matchAll(/<line class="bond" x1="([-\d.]+)" y1="([-\d.]+)" x2="([-\d.]+)" y2="([-\d.]+)"/g)]
+      .map((r) => r.slice(1).map(Number))
+      .map(([x1, y1, x2, y2]) => Math.hypot((x1 + x2) / 2, (y1 + y2) / 2));
+    const apothem = 40 / (2 * Math.tan(Math.PI / 6));
+    // 3 double bonds → 3 inner lines strictly inside the ring
+    expect(inner.filter((d) => d < apothem - 3)).toHaveLength(3);
+  });
+});
