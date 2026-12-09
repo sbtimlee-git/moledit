@@ -14,7 +14,7 @@ html, body { margin: 0; height: 100%; }
 
 #app {
   display: grid;
-  grid-template-columns: 56px 1fr;
+  grid-template-columns: 100px 1fr;
   grid-template-rows: 44px 1fr 28px;
   grid-template-areas: 'top top' 'tools canvas' 'status status';
   height: 100vh;
@@ -47,12 +47,21 @@ html, body { margin: 0; height: 100%; }
   grid-area: tools;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 0;
+  gap: 8px;
+  padding: 8px 6px;
+  overflow-y: auto;
   background: var(--panel);
   border-right: 1px solid var(--border);
 }
+.toolbar .group {
+  display: grid;
+  grid-template-columns: repeat(2, 40px);
+  gap: 4px;
+  justify-content: center;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.toolbar .group:last-child { border-bottom: none; }
 .tool {
   position: relative;
   width: 40px;
@@ -62,11 +71,13 @@ html, body { margin: 0; height: 100%; }
   border-radius: 8px;
   background: none;
   cursor: pointer;
+  color: var(--text);
 }
 .tool:hover { background: #eef2f7; }
 .tool.active { background: #e3eeff; border-color: var(--accent); }
 .tool svg { width: 100%; height: 100%; stroke: var(--text); stroke-width: 1.8; stroke-linecap: round; fill: none; }
 .tool svg .fill { fill: var(--text); stroke: none; }
+.tool .el { font: 600 15px Arial, Helvetica, sans-serif; }
 .tool .key { position: absolute; right: 3px; bottom: 1px; font-size: 9px; color: var(--muted); }
 
 .canvas-wrap { grid-area: canvas; position: relative; overflow: hidden; }
@@ -83,6 +94,7 @@ html, body { margin: 0; height: 100%; }
   user-select: none;
 }
 #canvas .atom-label .sub, #canvas .atom-label .sup { font-size: 10px; }
+#canvas .atom-label.error { fill: #e03131; }
 
 /* Overlays */
 #canvas .hover-bond { stroke: var(--accent); stroke-opacity: 0.25; stroke-width: 9; stroke-linecap: round; }
@@ -103,3 +115,44 @@ html, body { margin: 0; height: 100%; }
   border-top: 1px solid var(--border);
 }
 .statusbar .hint { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* Atom label text box */
+.label-input {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 84px;
+  padding: 3px 6px;
+  font: 14px Arial, Helvetica, sans-serif;
+  text-align: center;
+  border: 1.5px solid var(--accent);
+  border-radius: 5px;
+  outline: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+.label-input.invalid { border-color: #e03131; background: #fff5f5; }
+
+/* Periodic table popup */
+.ptable {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: grid;
+  grid-template-columns: repeat(18, 30px);
+  grid-auto-rows: 28px;
+  gap: 2px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.15);
+}
+.ptable[hidden] { display: none; }
+.ptable button {
+  font: 12px Arial, Helvetica, sans-serif;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #fafbfc;
+  cursor: pointer;
+  padding: 0;
+}
+.ptable button:hover { background: #e3eeff; border-color: var(--accent); }

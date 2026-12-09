@@ -5,6 +5,7 @@
 import type { Atom, Bond, BondOrder, BondStereo, Molecule } from '../model/molecule';
 import { BOND_LEN, add, angleOf, dist, distToSegment, fromAngle, sub, wrapAngle } from '../geometry';
 import type { Vec } from '../geometry';
+import { resolveLabel } from '../chem/abbreviations';
 
 export type BondTool = 'single' | 'double' | 'triple' | 'wedge' | 'hash';
 
@@ -164,4 +165,43 @@ export function eraseAtom(mol: Molecule, atomId: number): void {
   const nbrs = mol.neighbors(atomId).map((a) => a.id);
   mol.removeAtom(atomId);
   pruneIsolated(mol, nbrs);
+}
+
+// ---------- atoms & labels ----------
+
+/** Set a plain element (clears any abbreviation label). */
+export function setAtomElement(mol: Molecule, atomId: number, element: string): void {
+  const a = mol.atoms.get(atomId);
+  if (!a) return;
+  a.element = element;
+  delete a.label;
+}
+
+/**
+ * Apply typed label text to an atom (element, 'NH2', 'O-', 'OMe', …).
+ * Returns false if the text was not understood (atom unchanged).
+ */
+export function applyLabel(mol: Molecule, atomId: number, text: string): boolean {
+  const a = mol.atoms.get(atomId);
+  const r = resolveLabel(text);
+  if (!a || !r) return false;
+  a.element = r.element;
+  a.charge = r.charge;
+  if (r.label) a.label = r.label;
+  else delete a.label;
+  return true;
+}
+
+/** Create a standalone atom/label at p (e.g. typing 'Na+' on empty canvas). */
+export function placeLabel(mol: Molecule, p: Vec, text: string): Atom | undefined {
+  if (!resolveLabel(text)) return undefined;
+  const a = mol.addAtom('C', p.x, p.y);
+  applyLabel(mol, a.id, text);
+  return a;
+}
+
+export function changeCharge(mol: Molecule, atomId: number, delta: number): void {
+  const a = mol.atoms.get(atomId);
+  if (!a || a.label) return;
+  a.charge += delta;
 }

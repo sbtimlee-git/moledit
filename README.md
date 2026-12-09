@@ -15,7 +15,7 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 
 - [x] Phase 0 — molecule model, valence rules
 - [x] Phase 1 — SVG canvas, bond drawing (single/double/triple/wedge/hash), pan/zoom
-- [ ] Phase 2 — atom & functional group labels
+- [x] Phase 2 — atom & functional group labels, charges, periodic table
 - [ ] Phase 3 — ring templates
 - [ ] Phase 4 — selection, editing, undo/redo
 - [ ] Phase 5 — RDKit: formula, molecular weight
@@ -31,4 +31,8 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 | Click bond | Cycle single → double → triple (wedge: flip) |
 | `1`–`5` | Single / double / triple / wedge / hash tool |
 | `Delete` | Delete hovered atom/bond |
+| Hover atom + `C N O S P F I B H`, `L`=Cl, `R`=Br | Change element |
+| Hover atom + `+` / `-` | Change charge |
+| Hover atom + `Enter`, or `A` tool (`6`) | Type a label: `NH2`, `O-`, `OMe`, `COOH`, `Ph`, `Boc`, … |
+| Atom buttons / `…` periodic table | Click atom to set element, click empty canvas to place, drag to bond |
 | Wheel / right-drag / Space-drag | Zoom / pan |

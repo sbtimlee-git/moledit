@@ -25,7 +25,7 @@ describe('renderer', () => {
     const n = m.addAtom('N', 40, 0);
     m.addBond(c.id, n.id);
     const svg = renderMolecule(m);
-    expect(svg).toContain('<tspan>N</tspan><tspan>H</tspan><tspan class="sub" dy="4">2</tspan>');
+    expect(svg).toMatch(/<tspan x="[-\d.]+" y="0.00">N<\/tspan><tspan x="[-\d.]+" y="0.00">H<\/tspan><tspan class="sub" x="[-\d.]+" y="4.00">2<\/tspan>/);
     expect(svg.match(/atom-label/g)).toHaveLength(1);
   });
 
@@ -33,6 +33,6 @@ describe('renderer', () => {
     const m = new Molecule();
     const o = m.addAtom('O', 0, 0);
     for (let i = 0; i < 3; i++) m.addBond(o.id, m.addAtom('C', i * 10, 30).id);
-    expect(renderMolecule(m)).toContain('valence-error');
+    expect(renderMolecule(m)).toContain('atom-label error');
   });
 });

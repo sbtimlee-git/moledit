@@ -3,9 +3,11 @@
  * Full re-render on every change is fast enough for drawing-sized molecules.
  */
 import type { Atom, Bond, Molecule } from '../model/molecule';
-import { hasValenceError, implicitHydrogens } from '../model/valence';
+import { hasValenceError } from '../model/valence';
 import { add, dist, dot, normalize, perp, scale, sub } from '../geometry';
 import type { Vec } from '../geometry';
+import { labelExit, labelSvg, layoutLabel } from './labels';
+import type { LabelLayout } from './labels';
 
 export interface RenderState {
   hoverAtom?: number;
@@ -14,9 +16,6 @@ export interface RenderState {
   preview?: { from: Vec; to: Vec };
 }
 
-const FONT_SIZE = 14;
-const CHAR_W = FONT_SIZE * 0.62;
-const LABEL_TRIM = 8;
 const DOUBLE_OFFSET = 6;
 const WEDGE_HALF = 3.5;
 
@@ -29,26 +28,17 @@ export function isLabeled(mol: Molecule, atom: Atom): boolean {
   return atom.element !== 'C' || atom.charge !== 0 || !!atom.label || mol.bondsOf(atom.id).length === 0;
 }
 
-function atomLabel(mol: Molecule, atom: Atom): string {
-  if (atom.label) return `<tspan>${atom.label}</tspan>`;
-  const h = implicitHydrogens(mol, atom.id);
-  let s = `<tspan>${atom.element}</tspan>`;
-  if (h > 0) s += `<tspan>H</tspan>`;
-  if (h > 1) s += `<tspan class="sub" dy="4">${h}</tspan><tspan dy="-4"></tspan>`;
-  if (atom.charge !== 0) {
-    const mag = Math.abs(atom.charge) > 1 ? Math.abs(atom.charge) : '';
-    s += `<tspan class="sup" dy="-6">${mag}${atom.charge > 0 ? '+' : '−'}</tspan>`;
-  }
-  return s;
-}
+type Layouts = Map<number, LabelLayout>;
 
-/** Endpoints of a bond, shortened where they meet a text label. */
-function bondEnds(mol: Molecule, b: Bond): [Vec, Vec] {
+/** Endpoints of a bond, shortened where they enter a text label. */
+function bondEnds(mol: Molecule, b: Bond, layouts: Layouts): [Vec, Vec] {
   const a1 = mol.atoms.get(b.a1)!;
   const a2 = mol.atoms.get(b.a2)!;
   const d = normalize(sub(a2, a1));
-  const p1 = isLabeled(mol, a1) ? add(a1, scale(d, LABEL_TRIM)) : { x: a1.x, y: a1.y };
-  const p2 = isLabeled(mol, a2) ? sub(a2, scale(d, LABEL_TRIM)) : { x: a2.x, y: a2.y };
+  const l1 = layouts.get(a1.id);
+  const l2 = layouts.get(a2.id);
+  const p1 = l1 ? add(a1, scale(d, labelExit(l1, d))) : { x: a1.x, y: a1.y };
+  const p2 = l2 ? sub(a2, scale(d, labelExit(l2, scale(d, -1)))) : { x: a2.x, y: a2.y };
   return [p1, p2];
 }
 
@@ -73,8 +63,8 @@ function doubleBondSide(mol: Molecule, b: Bond, n: Vec): number {
   return first ? Math.sign(dot(sub(first, mid), n)) || 1 : 0;
 }
 
-function renderBond(mol: Molecule, b: Bond): string {
-  const [p1, p2] = bondEnds(mol, b);
+function renderBond(mol: Molecule, b: Bond, layouts: Layouts): string {
+  const [p1, p2] = bondEnds(mol, b, layouts);
   const n = perp(sub(p2, p1));
 
   if (b.stereo === 'wedge') {
@@ -124,17 +114,17 @@ export function renderMolecule(mol: Molecule, state: RenderState = {}): string {
     if (a) out.push(`<circle class="hover-atom" cx="${f(a.x)}" cy="${f(a.y)}" r="8"/>`);
   }
 
-  for (const b of mol.bonds.values()) out.push(renderBond(mol, b));
+  const layouts: Layouts = new Map();
+  for (const a of mol.atoms.values()) if (isLabeled(mol, a)) layouts.set(a.id, layoutLabel(mol, a));
+
+  for (const b of mol.bonds.values()) out.push(renderBond(mol, b, layouts));
 
   for (const a of mol.atoms.values()) {
-    if (hasValenceError(mol, a.id)) {
-      out.push(`<circle class="valence-error" cx="${f(a.x)}" cy="${f(a.y)}" r="10"/>`);
-    }
-    if (!isLabeled(mol, a)) continue;
-    // Anchor so the element symbol (not the whole "NH2" string) is centred on the atom.
-    const head = a.label ?? a.element;
-    const x = a.x - (head.length * CHAR_W) / 2;
-    out.push(`<text class="atom-label" x="${f(x)}" y="${f(a.y)}">${atomLabel(mol, a)}</text>`);
+    const error = hasValenceError(mol, a.id);
+    const layout = layouts.get(a.id);
+    // Labeled atoms turn red; bare carbons get a red ring.
+    if (layout) out.push(labelSvg(layout, a.x, a.y, error));
+    else if (error) out.push(`<circle class="valence-error" cx="${f(a.x)}" cy="${f(a.y)}" r="10"/>`);
   }
 
   if (state.preview) {
