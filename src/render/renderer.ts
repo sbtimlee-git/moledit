@@ -22,6 +22,8 @@ export interface RenderState {
   rubber?: { a: Vec; b: Vec };
   /** Ghost ring vertices shown under a ring tool. */
   ghostRing?: Vec[];
+  /** Mark valence errors in red (default true; off for exported images). */
+  showErrors?: boolean;
 }
 
 const DOUBLE_OFFSET = 6;
@@ -146,7 +148,7 @@ export function renderMolecule(mol: Molecule, state: RenderState = {}): string {
   for (const b of mol.bonds.values()) out.push(renderBond(mol, b, layouts));
 
   for (const a of mol.atoms.values()) {
-    const error = hasValenceError(mol, a.id);
+    const error = state.showErrors !== false && hasValenceError(mol, a.id);
     const layout = layouts.get(a.id);
     // Labeled atoms turn red; bare carbons get a red ring.
     if (layout) out.push(labelSvg(layout, a.x, a.y, error));

@@ -205,3 +205,73 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
   border: 1px solid #ffc9c9;
   font-size: 12px;
 }
+
+/* File actions, export menu */
+.topbar { gap: 12px; }
+.file-actions { margin-left: 8px; margin-right: auto; }
+.actions button { white-space: nowrap; padding: 5px 10px; }
+.menu-wrap { position: relative; }
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  min-width: 190px;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.15);
+}
+.menu button { display: block; width: 100%; text-align: left; border: none; border-radius: 5px; padding: 6px 10px; }
+.menu hr { border: none; border-top: 1px solid var(--border); margin: 4px 0; }
+
+/* Toast + drop hint */
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  max-width: 80%;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #1d2228;
+  color: #fff;
+  font-size: 13px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+  pointer-events: none;
+}
+.toast.error { background: #c92a2a; }
+.drop-hint {
+  position: absolute;
+  inset: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--accent);
+  border-radius: 12px;
+  background: rgba(42, 127, 255, 0.06);
+  color: var(--accent);
+  font-size: 15px;
+  pointer-events: none;
+}
+
+/* Import dialog */
+.import-dlg { border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; width: min(560px, 90vw); }
+.import-dlg::backdrop { background: rgba(0, 0, 0, 0.25); }
+.import-dlg h3 { margin: 0 0 10px; font-size: 15px; }
+.import-dlg textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: 12.5px ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  resize: vertical;
+}
+.dlg-error { color: #c92a2a; font-size: 12.5px; min-height: 1em; margin: 6px 0; }
+.dlg-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.dlg-buttons button { font: inherit; font-size: 13px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); cursor: pointer; }
+.dlg-buttons button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.info .mono.small { font-size: 11px; }
+.drop-hint[hidden], .toast[hidden], .menu[hidden] { display: none; }

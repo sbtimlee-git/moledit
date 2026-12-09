@@ -20,7 +20,7 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 - [x] Selection (click / Shift / rubber band, drag to move, Delete) & eraser tool
 - [x] Phase 4 — undo/redo, copy/cut/paste, rotate/flip
 - [x] Phase 5 — info panel: formula, MW, exact mass, elemental analysis, fragments, SMILES (RDKit canonical)
-- [ ] Phase 6 — import/export (MOL, SDF, SMILES, SVG, PNG)
+- [x] Phase 6 — import/export: MOL (V2000; V3000 read via RDKit), SDF, SMILES (2D layout by RDKit), MolEdit JSON, SVG, PNG; drag & drop; clipboard SMILES/Molfile; stereo from wedges; InChI/InChIKey
 
 ## Controls
 
@@ -28,7 +28,10 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 |---|---|
 | `V` select tool | Click / Shift-click / drag a rectangle; drag selected to move; `Delete` removes; `Ctrl+A`, `Esc` |
 | `Ctrl+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` | Undo / redo |
-| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste (pasted under the cursor) |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste under the cursor. Copy also puts SMILES on the system clipboard; pasting SMILES or Molfile text from other apps draws it |
+| `Ctrl+O` / 📂 열기, drag & drop | Open `.mol`, `.sdf`, `.smi`, `.json` |
+| SMILES 입력 | Type/paste SMILES (one per line) or a Molfile |
+| `Ctrl+S` / ⬇ 내보내기 | MOL, SDF (with formula/MW/SMILES/InChIKey fields), SMILES, JSON, SVG, PNG, copy as text |
 | ⟲ ⟳ ⇋ ⇵ buttons | Rotate ±15° / flip the selection (or everything) |
 | `E` eraser | Click or drag over atoms/bonds to erase |
 | Ring tools | Click empty canvas to place, atom for spiro, bond to fuse (dashed preview) |

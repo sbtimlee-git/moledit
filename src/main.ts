@@ -5,7 +5,12 @@ import { ELEMENTS, tablePosition } from './chem/elements';
 import { composition, elementalAnalysis, exactMass, formulaString, fragments, hillOrder, molecularWeight } from './chem/formula';
 import type { FormulaResult } from './chem/formula';
 import { toSmiles } from './chem/smiles';
-import { canonicalSmiles, loadRDKit } from './chem/rdkit';
+import { loadRDKit } from './chem/rdkit';
+import { arrangeInRow, identifiers, importText, smilesOf, toMolEditJSON, toMolfile } from './io/convert';
+import type { Identifiers } from './io/convert';
+import { writeSdf } from './io/molfile';
+import { exportPng, exportSvg } from './io/image';
+import type { Molecule } from './model/molecule';
 import type { RDKitModule } from './chem/rdkit';
 import { hasValenceError } from './model/valence';
 
@@ -94,6 +99,27 @@ const toolButton = (t: ToolDef) =>
 document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
   <header class="topbar">
     <span class="brand">MolEdit</span>
+    <div class="actions file-actions">
+      <button id="open" title="파일 열기 — MOL, SDF, SMILES, MolEdit JSON (Ctrl+O). 캔버스에 파일을 끌어다 놓아도 됩니다">📂 열기</button>
+      <button id="import-text" title="SMILES 또는 Molfile 텍스트 입력">SMILES 입력</button>
+      <div class="menu-wrap">
+        <button id="export" title="내보내기 (Ctrl+S: MOL 저장)">⬇ 내보내기 ▾</button>
+        <div class="menu" id="export-menu" hidden>
+          <button data-fmt="mol">MOL 파일 (.mol)</button>
+          <button data-fmt="sdf">SDF 파일 (.sdf)</button>
+          <button data-fmt="smi">SMILES (.smi)</button>
+          <button data-fmt="json">MolEdit JSON (.json)</button>
+          <hr>
+          <button data-fmt="svg">SVG 이미지</button>
+          <button data-fmt="png">PNG 이미지 (고해상도)</button>
+          <hr>
+          <button data-fmt="copy-smiles">SMILES 복사</button>
+          <button data-fmt="copy-mol">Molfile 복사</button>
+          <button data-fmt="copy-svg">SVG 코드 복사</button>
+        </div>
+      </div>
+      <input type="file" id="file-input" accept=".mol,.sdf,.sd,.smi,.smiles,.txt,.json,.mdl" hidden>
+    </div>
     <div class="actions">
       <button id="undo" title="되돌리기 (Ctrl+Z)">↶ 되돌리기</button>
       <button id="redo" title="다시하기 (Ctrl+Y / Ctrl+Shift+Z)">↷ 다시하기</button>
@@ -119,11 +145,25 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
   <main class="canvas-wrap">
     <svg id="canvas"></svg>
     <div id="ptable" class="ptable" hidden></div>
+    <div id="drop-hint" class="drop-hint" hidden>여기에 놓으면 구조를 불러옵니다</div>
+    <div id="toast" class="toast" hidden></div>
   </main>
+  <dialog id="import-dlg" class="import-dlg">
+    <form method="dialog">
+      <h3>SMILES / Molfile 입력</h3>
+      <textarea id="import-textarea" rows="8" spellcheck="false" placeholder="예: CN1C=NC2=C1C(=O)N(C(=O)N2C)C  (한 줄에 하나씩 여러 개 가능)&#10;또는 Molfile/SDF 내용을 붙여넣기"></textarea>
+      <p class="dlg-error" id="import-error"></p>
+      <div class="dlg-buttons">
+        <button value="cancel" formnovalidate>취소</button>
+        <button id="import-replace" value="replace">새로 열기</button>
+        <button id="import-add" value="add" class="primary">추가</button>
+      </div>
+    </form>
+  </dialog>
   <aside class="info" id="info"></aside>
   <footer class="statusbar">
     <span id="counts"></span>
-    <span class="hint" title="단축키">Ctrl+Z/Y 되돌리기·다시 · Ctrl+C/X/V 복사·잘라내기·붙여넣기 · V 선택 · E 지우개 · 원자 위에서 키 입력: C N O S P F I B H · L=Cl · R=Br · +/− 전하 · Enter 라벨 입력 · Delete 지우기 | 휠: 확대 · 우클릭/Space 드래그: 이동</span>
+    <span class="hint" title="단축키">Ctrl+Z/Y 되돌리기·다시 · Ctrl+C/X/V 복사·잘라내기·붙여넣기 (SMILES/Molfile 붙여넣기 가능) · Ctrl+O 열기 · Ctrl+S 저장 · V 선택 · E 지우개 · 원자 위에서 키 입력: C N O S P F I B H · L=Cl · R=Br · +/− 전하 · Enter 라벨 입력 · Delete 지우기 | 휠: 확대 · 우클릭/Space 드래그: 이동</span>
   </footer>
 `;
 
@@ -154,7 +194,7 @@ selectTool('single');
 
 const KEYED = [...EDIT_TOOLS, ...BOND_TOOLS, ...OTHER_TOOLS].filter((t) => t.key);
 window.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
   const t = KEYED.find((x) => x.key!.toLowerCase() === e.key.toLowerCase());
   if (t) selectTool(t.tool);
   if (e.key === 'Escape') ptable.hidden = true;
@@ -200,6 +240,8 @@ function formulaHtml(r: FormulaResult): string {
   return `${body}<sup>${mag}${r.charge > 0 ? '+' : '−'}</sup>`;
 }
 
+const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 function row(label: string, value: string, copy?: string): string {
   const btn = copy !== undefined ? `<button class="copy" data-copy="${copy.replace(/"/g, '&quot;')}" title="복사">⧉</button>` : '';
   return `<div class="row"><div class="label">${label}</div><div class="value"><span>${value}</span>${btn}</div></div>`;
@@ -223,17 +265,27 @@ function updateInfo() {
   const frags = fragments(mol);
   const errors = [...mol.atoms.keys()].filter((id) => hasValenceError(mol, id)).length;
 
+  let ids: Identifiers | undefined;
+  let idError: string | undefined;
+  if (rdkit) {
+    try {
+      ids = identifiers(mol, rdkit);
+      if (!ids) idError = 'RDKit이 구조를 해석하지 못했습니다';
+    } catch (err) {
+      idError = `RDKit 오류: ${err instanceof Error ? err.message : err}`;
+    }
+  }
   const rawSmiles = toSmiles(mol);
   let smilesHtml: string;
   let smilesCopy = rawSmiles;
-  if (rdkit) {
-    const canon = canonicalSmiles(rdkit, rawSmiles);
-    if (canon) {
-      smilesCopy = canon;
-      smilesHtml = canon;
-    } else smilesHtml = `<span class="warn">RDKit이 구조를 해석하지 못했습니다</span>`;
+  if (ids) {
+    smilesCopy = smilesHtml = esc(ids.smiles);
+  } else if (rdkit) {
+    smilesHtml = `<span class="warn">${esc(idError ?? '')}</span>`;
   } else {
-    smilesHtml = rdkitError ? `${rawSmiles} <span class="muted">(정규화 불가: RDKit 로딩 실패)</span>` : `${rawSmiles} <span class="muted">(RDKit 로딩 중…)</span>`;
+    smilesHtml = rdkitError
+      ? `${esc(rawSmiles)} <span class="muted">(입체화학/정규화 불가: RDKit 로딩 실패)</span>`
+      : `${esc(rawSmiles)} <span class="muted">(RDKit 로딩 중…)</span>`;
   }
 
   info.innerHTML = [
@@ -246,6 +298,8 @@ function updateInfo() {
       ? row('조각', frags.map((ids) => formulaHtml(composition(mol, ids))).join(' · ') + ` <span class="muted">(${frags.length}개)</span>`)
       : '',
     row('SMILES', `<span class="mono">${smilesHtml}</span>`, smilesCopy),
+    ids?.inchi ? row('InChI', `<span class="mono small">${esc(ids.inchi)}</span>`, ids.inchi) : '',
+    ids?.inchiKey ? row('InChIKey', `<span class="mono small">${esc(ids.inchiKey)}</span>`, ids.inchiKey) : '',
     errors ? `<div class="warn-box">⚠ 원자가 오류 ${errors}개 — 빨간색 원자를 확인하세요. 분자식/분자량이 실제와 다를 수 있습니다.</div>` : '',
   ].join('');
 }
@@ -285,6 +339,211 @@ document.querySelector('#flip-v')!.addEventListener('click', () => editor.flip('
 document.querySelector('#clear')!.addEventListener('click', () => editor.clear());
 document.querySelector('#reset-view')!.addEventListener('click', () => editor.resetView());
 window.addEventListener('resize', () => editor.render());
+
+// ---------- import / export ----------
+
+const toastEl = document.querySelector<HTMLDivElement>('#toast')!;
+let toastTimer: number | undefined;
+function toast(msg: string, error = false) {
+  toastEl.textContent = msg;
+  toastEl.classList.toggle('error', error);
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (toastEl.hidden = true), error ? 5000 : 2500);
+}
+editor.onMessage = (m) => toast(m, true);
+
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** RDKit, waiting for it if it is still loading (undefined if it failed). */
+async function getRDKit(): Promise<RDKitModule | undefined> {
+  if (rdkit) return rdkit;
+  if (rdkitError) return undefined;
+  try {
+    return (rdkit = await loadRDKit());
+  } catch {
+    return undefined;
+  }
+}
+
+editor.clipboardText = (frag: Molecule) => smilesOf(frag, rdkit);
+editor.parseText = (text: string) => {
+  const { mols } = importText(text, rdkit);
+  return arrangeInRow(mols);
+};
+
+/** Read text and add it to (or replace) the drawing. */
+async function loadText(text: string, mode: 'add' | 'replace', at?: { x: number; y: number }, source = '') {
+  const rd = await getRDKit();
+  const { mols, kind } = importText(text, rd);
+  const frag = arrangeInRow(mols);
+  if (mode === 'replace' || !editor.mol.atomCount) editor.replaceAll(frag);
+  else editor.insertFragment(frag, at);
+  const what = { json: 'MolEdit JSON', molfile: 'Molfile', sdf: 'SDF', smiles: 'SMILES' }[kind];
+  toast(`${source ? source + ' — ' : ''}${what}에서 구조 ${mols.length}개를 불러왔습니다`);
+}
+
+async function loadFile(file: File, mode: 'add' | 'replace', at?: { x: number; y: number }) {
+  try {
+    await loadText(await file.text(), mode, at, file.name);
+  } catch (e) {
+    toast(`${file.name}: ${errMsg(e)}`, true);
+  }
+}
+
+// Open file
+const fileInput = document.querySelector<HTMLInputElement>('#file-input')!;
+document.querySelector('#open')!.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', () => {
+  const f = fileInput.files?.[0];
+  if (f) loadFile(f, 'replace');
+  fileInput.value = '';
+});
+
+// SMILES / molfile text dialog
+const dlg = document.querySelector<HTMLDialogElement>('#import-dlg')!;
+const dlgText = document.querySelector<HTMLTextAreaElement>('#import-textarea')!;
+const dlgError = document.querySelector<HTMLParagraphElement>('#import-error')!;
+document.querySelector('#import-text')!.addEventListener('click', () => {
+  dlgError.textContent = '';
+  dlg.showModal();
+  dlgText.select();
+});
+for (const id of ['#import-add', '#import-replace'] as const) {
+  document.querySelector(id)!.addEventListener('click', async (e) => {
+    e.preventDefault();
+    try {
+      await loadText(dlgText.value, id === '#import-add' ? 'add' : 'replace');
+      dlg.close();
+    } catch (err) {
+      dlgError.textContent = errMsg(err);
+    }
+  });
+}
+
+// Drag & drop
+const wrap = document.querySelector<HTMLElement>('.canvas-wrap')!;
+const dropHint = document.querySelector<HTMLDivElement>('#drop-hint')!;
+wrap.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  dropHint.hidden = false;
+});
+wrap.addEventListener('dragleave', (e) => {
+  if (!wrap.contains(e.relatedTarget as Node)) dropHint.hidden = true;
+});
+wrap.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  dropHint.hidden = true;
+  const at = editor.clientToModel(e.clientX, e.clientY);
+  const files = [...(e.dataTransfer?.files ?? [])];
+  if (files.length) {
+    for (const f of files) await loadFile(f, 'add', at);
+    return;
+  }
+  const text = e.dataTransfer?.getData('text/plain');
+  if (text) loadText(text, 'add', at).catch((err) => toast(errMsg(err), true));
+});
+
+// Export
+function download(name: string, data: Blob | string, type = 'text/plain') {
+  const blob = typeof data === 'string' ? new Blob([data], { type }) : data;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function copyText(text: string, what: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`${what}를 클립보드에 복사했습니다`);
+  } catch {
+    toast('클립보드에 복사할 수 없습니다 (브라우저 권한)', true);
+  }
+}
+
+async function exportAs(fmt: string) {
+  const mol = editor.mol;
+  if (!mol.atomCount) {
+    toast('내보낼 구조가 없습니다', true);
+    return;
+  }
+  const needs = ['mol', 'sdf', 'copy-mol'].includes(fmt);
+  const rd = await getRDKit();
+  if (needs && !rd) {
+    toast('Molfile 내보내기에는 RDKit이 필요합니다 (인터넷 연결 확인)', true);
+    return;
+  }
+  try {
+    switch (fmt) {
+      case 'mol':
+        download('molecule.mol', toMolfile(mol, rd!, 'molecule'), 'chemical/x-mdl-molfile');
+        break;
+      case 'sdf': {
+        const id = identifiers(mol, rd!);
+        const props: Record<string, string> = { FORMULA: formulaString(composition(mol)) };
+        const mw = molecularWeight(composition(mol));
+        if (mw !== undefined) props.MW = mw.toFixed(2);
+        if (id) props.SMILES = id.smiles;
+        if (id?.inchiKey) props.INCHIKEY = id.inchiKey;
+        download('molecule.sdf', writeSdf([{ molfile: toMolfile(mol, rd!, 'molecule'), props }]), 'chemical/x-mdl-sdfile');
+        break;
+      }
+      case 'smi':
+        download('molecule.smi', smilesOf(mol, rd) + '\n', 'chemical/x-daylight-smiles');
+        break;
+      case 'json':
+        download('molecule.moledit.json', toMolEditJSON(mol), 'application/json');
+        break;
+      case 'svg':
+        download('molecule.svg', exportSvg(mol).svg, 'image/svg+xml');
+        break;
+      case 'png':
+        download('molecule.png', await exportPng(mol));
+        break;
+      case 'copy-smiles':
+        await copyText(smilesOf(mol, rd), 'SMILES');
+        return;
+      case 'copy-mol':
+        await copyText(toMolfile(mol, rd!, 'molecule'), 'Molfile');
+        return;
+      case 'copy-svg':
+        await copyText(exportSvg(mol).svg, 'SVG');
+        return;
+    }
+    toast('내보냈습니다');
+  } catch (e) {
+    toast(`내보내기 실패: ${errMsg(e)}`, true);
+  }
+}
+
+const exportMenu = document.querySelector<HTMLDivElement>('#export-menu')!;
+document.querySelector('#export')!.addEventListener('click', (e) => {
+  e.stopPropagation();
+  exportMenu.hidden = !exportMenu.hidden;
+});
+exportMenu.addEventListener('click', (e) => {
+  const fmt = (e.target as HTMLElement).closest<HTMLButtonElement>('button')?.dataset.fmt;
+  if (!fmt) return;
+  exportMenu.hidden = true;
+  exportAs(fmt);
+});
+document.addEventListener('click', () => (exportMenu.hidden = true));
+
+window.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.target instanceof HTMLTextAreaElement) return;
+  const k = e.key.toLowerCase();
+  if (k === 'o') {
+    e.preventDefault();
+    fileInput.click();
+  } else if (k === 's') {
+    e.preventDefault();
+    exportAs('mol');
+  }
+});
 
 // Exposed for debugging / automated UI checks.
 (window as unknown as { editor: Editor }).editor = editor;

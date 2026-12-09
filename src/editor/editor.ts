@@ -4,7 +4,8 @@
  */
 import { Molecule } from '../model/molecule';
 import type { MoleculeJSON } from '../model/molecule';
-import { angleOf, dist, fromAngle, add, snapAngle, sub } from '../geometry';
+import { BOND_LEN, angleOf, dist, fromAngle, add, scale, snapAngle, sub } from '../geometry';
+import { toSmiles } from '../chem/smiles';
 import type { Vec } from '../geometry';
 import { renderMolecule } from '../render/renderer';
 import { ABBREVIATIONS } from '../chem/abbreviations';
@@ -53,6 +54,11 @@ const ATOM_HIT_PX = 10;
 const BOND_HIT_PX = 6;
 const DRAG_THRESHOLD_PX = 4;
 const HISTORY_LIMIT = 200;
+/** Clipboard flavour carrying the exact drawing between MolEdit windows. */
+const CLIP_MIME = 'application/x-moledit+json';
+
+const isTextField = (t: EventTarget | null) =>
+  t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || (t instanceof HTMLElement && t.isContentEditable);
 
 /** What the current press gesture does. */
 type Mode = 'pan' | 'draw' | 'move' | 'rubber' | 'erase';
@@ -79,12 +85,19 @@ export class Editor {
   onChange: () => void = () => {};
   /** Called when the editor switches tool by itself (e.g. to 'select' after paste). */
   onToolChange: (tool: Tool) => void = () => {};
+  /** Shows a short message to the user (e.g. a paste that could not be read). */
+  onMessage: (msg: string) => void = () => {};
+  /** Plain-text clipboard flavour of a copied fragment (SMILES by default). */
+  clipboardText: (frag: Molecule) => string = (frag) => toSmiles(frag);
+  /** Turns pasted text (SMILES, molfile…) into a fragment; undefined = not a structure. */
+  parseText: (text: string) => MoleculeJSON | undefined = () => undefined;
 
   /** Undo history as JSON snapshots; `committed` is the current state. */
   private undoStack: string[] = [];
   private redoStack: string[] = [];
   private committed: string;
   private clipboard?: MoleculeJSON;
+  private lastCopiedText?: string;
 
   private readonly svg: SVGSVGElement;
   private readonly layer: SVGGElement;
@@ -117,6 +130,9 @@ export class Editor {
     svg.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
     svg.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', (e) => this.onKeyDown(e));
+    document.addEventListener('copy', (e) => this.onCopy(e, false));
+    document.addEventListener('cut', (e) => this.onCopy(e, true));
+    document.addEventListener('paste', (e) => this.onPaste(e));
     window.addEventListener('keyup', (e) => {
       if (e.code === 'Space') this.spaceDown = false;
     });
@@ -197,13 +213,29 @@ export class Editor {
     if (this.copy()) this.deleteSelection();
   }
 
-  /** Paste under the cursor (or offset from the original) and select the copy. */
+  /** Paste the internal clipboard under the cursor (or offset) and select it. */
   paste(): void {
-    const frag = this.clipboard;
-    if (!frag?.atoms.length) return;
+    if (this.clipboard) this.insertFragment(this.clipboard, this.hoverPoint ?? 'offset');
+  }
+
+  /**
+   * Add a fragment and select it. `at`: model point for its centre, 'offset' (next
+   * to the original), or omitted → right of the existing drawing (or the origin).
+   */
+  insertFragment(frag: MoleculeJSON, at?: Vec | 'offset'): void {
+    if (!frag.atoms.length) return;
     const c = fragmentCenter(frag);
-    const offset = this.hoverPoint ? sub(this.hoverPoint, c) : { x: 30, y: 30 };
-    const ids = pasteFragment(this.mol, frag, offset);
+    let target: Vec;
+    if (at === 'offset') target = { x: c.x + 30, y: c.y + 30 };
+    else if (at) target = at;
+    else if (this.mol.atoms.size) {
+      const atoms = [...this.mol.atoms.values()];
+      const fx = frag.atoms.map((a) => a.x);
+      const halfW = (Math.max(...fx) - Math.min(...fx)) / 2;
+      const ys = atoms.map((a) => a.y);
+      target = { x: Math.max(...atoms.map((a) => a.x)) + BOND_LEN * 2 + halfW, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+    } else target = { x: 0, y: 0 };
+    const ids = pasteFragment(this.mol, frag, sub(target, c));
     this.selection.clear();
     ids.forEach((id) => this.selection.add(id));
     if (this.tool !== 'select') {
@@ -211,6 +243,70 @@ export class Editor {
       this.onToolChange('select');
     }
     this.changed();
+    if (at === undefined) this.fitIfOffscreen();
+  }
+
+  /** Replace the whole drawing (undoable), e.g. when opening a file. */
+  replaceAll(frag: MoleculeJSON): void {
+    this.mol = new Molecule();
+    this.selection.clear();
+    this.hoverAtom = this.hoverBond = undefined;
+    pasteFragment(this.mol, frag, scale(fragmentCenter(frag), -1));
+    this.changed();
+    this.resetView();
+  }
+
+  /** Model coordinates of a client (screen) point. */
+  clientToModel(clientX: number, clientY: number): Vec {
+    return this.toModel({ clientX, clientY });
+  }
+
+  /** Re-centre if some atoms are outside the viewport. */
+  private fitIfOffscreen(): void {
+    const r = this.svg.getBoundingClientRect();
+    const off = [...this.mol.atoms.values()].some((a) => {
+      const p = this.toScreen(a);
+      return p.x < 0 || p.y < 0 || p.x > r.width || p.y > r.height;
+    });
+    if (off) this.resetView();
+  }
+
+  private onCopy(e: ClipboardEvent, cut: boolean): void {
+    if (isTextField(e.target) || !this.copy()) return;
+    e.preventDefault();
+    const frag = this.clipboard!;
+    e.clipboardData?.setData(CLIP_MIME, JSON.stringify(frag));
+    try {
+      this.lastCopiedText = this.clipboardText(Molecule.fromJSON(frag));
+      e.clipboardData?.setData('text/plain', this.lastCopiedText);
+    } catch {
+      /* plain text is a bonus */
+    }
+    if (cut) this.deleteSelection();
+  }
+
+  private onPaste(e: ClipboardEvent): void {
+    if (isTextField(e.target)) return;
+    e.preventDefault();
+    const own = e.clipboardData?.getData(CLIP_MIME);
+    if (own) {
+      this.insertFragment(JSON.parse(own) as MoleculeJSON, this.hoverPoint ?? 'offset');
+      return;
+    }
+    const text = e.clipboardData?.getData('text/plain')?.trim();
+    if (text && text !== this.lastCopiedText?.trim()) {
+      try {
+        const frag = this.parseText(text);
+        if (frag) {
+          this.insertFragment(frag, this.hoverPoint);
+          return;
+        }
+      } catch (err) {
+        this.onMessage(err instanceof Error ? err.message : String(err));
+        return;
+      }
+    }
+    this.paste();
   }
 
   selectAll(): void {
@@ -446,7 +542,7 @@ export class Editor {
   }
 
   private onKeyDown(e: KeyboardEvent): void {
-    if (e.target instanceof HTMLInputElement) return;
+    if (isTextField(e.target)) return;
     if (e.code === 'Space') {
       this.spaceDown = true;
       e.preventDefault();
@@ -454,13 +550,11 @@ export class Editor {
     }
     if (e.ctrlKey || e.metaKey) {
       const k = e.key.toLowerCase();
+      // c / x / v are handled by the copy / cut / paste DOM events.
       const actions: Record<string, () => void> = {
         a: () => this.selectAll(),
         z: () => (e.shiftKey ? this.redo() : this.undo()),
         y: () => this.redo(),
-        c: () => this.copy(),
-        x: () => this.cut(),
-        v: () => this.paste(),
       };
       if (actions[k]) {
         e.preventDefault();
