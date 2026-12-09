@@ -1,0 +1,105 @@
+:root {
+  --bg: #f4f5f7;
+  --panel: #ffffff;
+  --border: #dde1e6;
+  --text: #1d2228;
+  --muted: #6b7480;
+  --accent: #2a7fff;
+  font-family: system-ui, -apple-system, 'Segoe UI', 'Noto Sans KR', sans-serif;
+  color: var(--text);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+
+#app {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  grid-template-rows: 44px 1fr 28px;
+  grid-template-areas: 'top top' 'tools canvas' 'status status';
+  height: 100vh;
+  background: var(--bg);
+}
+
+.topbar {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+.brand { font-weight: 700; font-size: 17px; letter-spacing: 0.2px; }
+.actions { display: flex; gap: 8px; }
+.actions button {
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  cursor: pointer;
+}
+.actions button:hover { background: #eef2f7; }
+
+.toolbar {
+  grid-area: tools;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+.tool {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  padding: 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+.tool:hover { background: #eef2f7; }
+.tool.active { background: #e3eeff; border-color: var(--accent); }
+.tool svg { width: 100%; height: 100%; stroke: var(--text); stroke-width: 1.8; stroke-linecap: round; fill: none; }
+.tool svg .fill { fill: var(--text); stroke: none; }
+.tool .key { position: absolute; right: 3px; bottom: 1px; font-size: 9px; color: var(--muted); }
+
+.canvas-wrap { grid-area: canvas; position: relative; overflow: hidden; }
+#canvas { width: 100%; height: 100%; display: block; background: #fff; cursor: crosshair; touch-action: none; }
+
+/* Structure drawing */
+#canvas .bond, #canvas .hash { stroke: #111; stroke-width: 1.6; stroke-linecap: round; }
+#canvas .hash { stroke-width: 1.2; }
+#canvas .wedge { fill: #111; stroke: #111; stroke-width: 0.6; stroke-linejoin: round; }
+#canvas .atom-label {
+  font: 14px Arial, Helvetica, sans-serif;
+  dominant-baseline: central;
+  fill: #111;
+  user-select: none;
+}
+#canvas .atom-label .sub, #canvas .atom-label .sup { font-size: 10px; }
+
+/* Overlays */
+#canvas .hover-bond { stroke: var(--accent); stroke-opacity: 0.25; stroke-width: 9; stroke-linecap: round; }
+#canvas .hover-atom { fill: var(--accent); fill-opacity: 0.25; }
+#canvas .valence-error { fill: none; stroke: #e03131; stroke-width: 1.5; }
+#canvas .preview { stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 4 3; }
+#canvas .preview-end { fill: var(--accent); }
+
+.statusbar {
+  grid-area: status;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 0 14px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+}
+.statusbar .hint { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

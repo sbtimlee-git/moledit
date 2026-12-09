@@ -1,0 +1,167 @@
+/**
+ * Pure drawing operations on a Molecule. The editor UI maps mouse gestures
+ * onto these, which keeps the chemistry-editing logic unit-testable.
+ */
+import type { Atom, Bond, BondOrder, BondStereo, Molecule } from '../model/molecule';
+import { BOND_LEN, add, angleOf, dist, distToSegment, fromAngle, sub, wrapAngle } from '../geometry';
+import type { Vec } from '../geometry';
+
+export type BondTool = 'single' | 'double' | 'triple' | 'wedge' | 'hash';
+
+/** Endpoints closer than this to an existing atom snap onto it. */
+export const MERGE_RADIUS = BOND_LEN * 0.4;
+/** Default direction of the first bond: up-right (-30°). */
+export const DEFAULT_ANGLE = -Math.PI / 6;
+
+export function toolOrder(tool: BondTool): BondOrder {
+  return tool === 'double' ? 2 : tool === 'triple' ? 3 : 1;
+}
+
+export function toolStereo(tool: BondTool): BondStereo {
+  return tool === 'wedge' || tool === 'hash' ? tool : 'none';
+}
+
+export function findAtomNear(mol: Molecule, p: Vec, radius: number, excludeId?: number): Atom | undefined {
+  let best: Atom | undefined;
+  let bestD = radius;
+  for (const a of mol.atoms.values()) {
+    if (a.id === excludeId) continue;
+    const d = dist(a, p);
+    if (d <= bestD) {
+      best = a;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+export function findBondNear(mol: Molecule, p: Vec, radius: number): Bond | undefined {
+  let best: Bond | undefined;
+  let bestD = radius;
+  for (const b of mol.bonds.values()) {
+    const d = distToSegment(p, mol.atoms.get(b.a1)!, mol.atoms.get(b.a2)!);
+    if (d <= bestD) {
+      best = b;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/**
+ * Best direction for a new bond from an atom (ChemDraw-like):
+ *  - no neighbours  → default angle
+ *  - one neighbour  → ±120°, chosen to continue a zig-zag and avoid crowding
+ *  - otherwise      → bisector of the largest free angular gap
+ */
+export function autoBondAngle(mol: Molecule, atomId: number): number {
+  const atom = mol.atoms.get(atomId)!;
+  const nbrs = mol.neighbors(atomId);
+  if (nbrs.length === 0) return DEFAULT_ANGLE;
+
+  const angles = nbrs.map((n) => wrapAngle(angleOf(sub(n, atom))));
+  if (nbrs.length === 1) {
+    const t = angles[0];
+    const cands = [t + (2 * Math.PI) / 3, t - (2 * Math.PI) / 3];
+    const clearance = (a: number) => {
+      const end = add(atom, fromAngle(a));
+      let min = Infinity;
+      for (const o of mol.atoms.values()) if (o.id !== atomId) min = Math.min(min, dist(o, end));
+      return min;
+    };
+    // Zig-zag: the new bond should point to the same vertical side as the neighbour.
+    const zig = (a: number) => (Math.sign(Math.sin(a)) === Math.sign(Math.sin(t)) ? 1 : 0);
+    const score = (a: number) => (clearance(a) < MERGE_RADIUS ? -10 : 0) + zig(a);
+    return score(cands[1]) > score(cands[0]) ? cands[1] : cands[0];
+  }
+
+  angles.sort((a, b) => a - b);
+  let bestGap = -1;
+  let bestAngle = DEFAULT_ANGLE;
+  for (let i = 0; i < angles.length; i++) {
+    const a = angles[i];
+    const next = i + 1 < angles.length ? angles[i + 1] : angles[0] + 2 * Math.PI;
+    if (next - a > bestGap) {
+      bestGap = next - a;
+      bestAngle = a + (next - a) / 2;
+    }
+  }
+  return bestAngle;
+}
+
+/**
+ * Draw a bond from an existing atom to point `to`. If `to` is near another
+ * atom, the bond connects to it; otherwise a new carbon is created.
+ * Returns undefined if the bond already exists. New atom is always `a2`.
+ */
+export function drawBond(mol: Molecule, fromId: number, to: Vec, tool: BondTool): Bond | undefined {
+  const target = findAtomNear(mol, to, MERGE_RADIUS, fromId);
+  if (target && mol.findBond(fromId, target.id)) return undefined;
+  const end = target ?? mol.addAtom('C', to.x, to.y);
+  return mol.addBond(fromId, end.id, toolOrder(tool), toolStereo(tool));
+}
+
+/** Click on an atom: grow a bond in the automatic direction. */
+export function addBondFromAtom(mol: Molecule, atomId: number, tool: BondTool, angle?: number): Bond | undefined {
+  const atom = mol.atoms.get(atomId)!;
+  const a = angle ?? autoBondAngle(mol, atomId);
+  return drawBond(mol, atomId, add(atom, fromAngle(a)), tool);
+}
+
+/** Click/drag on empty canvas: start a new fragment with one bond. */
+export function startChain(mol: Molecule, p: Vec, tool: BondTool, angle = DEFAULT_ANGLE): Bond {
+  const start = findAtomNear(mol, p, MERGE_RADIUS) ?? mol.addAtom('C', p.x, p.y);
+  return addBondFromAtom(mol, start.id, tool, angle)!;
+}
+
+/** Click on an existing bond with a bond tool. */
+export function applyToolToBond(mol: Molecule, bondId: number, tool: BondTool): void {
+  const b = mol.bonds.get(bondId);
+  if (!b) return;
+  switch (tool) {
+    case 'single':
+      if (b.stereo !== 'none') {
+        b.stereo = 'none';
+        b.order = 1;
+      } else {
+        b.order = b.order === 3 ? 1 : ((b.order + 1) as BondOrder);
+      }
+      break;
+    case 'double':
+    case 'triple':
+      b.order = toolOrder(tool);
+      b.stereo = 'none';
+      break;
+    case 'wedge':
+    case 'hash':
+      if (b.stereo === tool) {
+        // Same stereo again: flip which end is the narrow one.
+        [b.a1, b.a2] = [b.a2, b.a1];
+      } else {
+        b.order = 1;
+        b.stereo = tool;
+      }
+      break;
+  }
+}
+
+/** Remove atoms that are left as bare, unlabeled carbons with no bonds. */
+function pruneIsolated(mol: Molecule, ids: number[]): void {
+  for (const id of ids) {
+    const a = mol.atoms.get(id);
+    if (a && a.element === 'C' && !a.label && a.charge === 0 && mol.bondsOf(id).length === 0) mol.removeAtom(id);
+  }
+}
+
+export function eraseBond(mol: Molecule, bondId: number): void {
+  const b = mol.bonds.get(bondId);
+  if (!b) return;
+  mol.removeBond(bondId);
+  pruneIsolated(mol, [b.a1, b.a2]);
+}
+
+export function eraseAtom(mol: Molecule, atomId: number): void {
+  const nbrs = mol.neighbors(atomId).map((a) => a.id);
+  mol.removeAtom(atomId);
+  pruneIsolated(mol, nbrs);
+}
