@@ -6,7 +6,8 @@ import { composition, elementalAnalysis, exactMass, formulaString, fragments, hi
 import type { FormulaResult } from './chem/formula';
 import { toSmiles } from './chem/smiles';
 import { loadRDKit } from './chem/rdkit';
-import { arrangeInRow, identifiers, importText, smilesOf, toMolEditJSON, toMolfile } from './io/convert';
+import { arrangeInRow, identifiers, importText, reactionSmiles, smilesOf, toMolEditJSON, toMolfile } from './io/convert';
+import { cleanUp } from './io/cleanup';
 import type { Identifiers } from './io/convert';
 import { writeSdf } from './io/molfile';
 import { exportPng, exportSvg } from './io/image';
@@ -92,6 +93,12 @@ const OTHER_TOOLS: ToolDef[] = [
   { tool: 'charge-', title: '음전하 (−)', icon: '<span class="el">⊖</span>' },
 ];
 
+const ANNOTATION_TOOLS: ToolDef[] = [
+  { tool: 'arrow', element: 'forward', title: '반응 화살표 — 드래그로 그리기 (Shift: 자유 각도), 화살표 클릭: 종류 전환', key: '7', icon: svgIcon('<line x1="3" y1="12" x2="16" y2="12"/><polygon class="fill" points="21,12 15,8.5 15,15.5"/>') },
+  { tool: 'arrow', element: 'equilibrium', title: '평형 화살표 ⇌', icon: svgIcon('<line x1="3" y1="9.5" x2="20" y2="9.5"/><polyline points="15,5.5 20,9.5"/><line x1="4" y1="14.5" x2="21" y2="14.5"/><polyline points="9,18.5 4,14.5"/>') },
+  { tool: 'text', title: '텍스트 — 빈 곳 클릭해서 입력, 텍스트 클릭해서 수정', key: '8', icon: '<span class="el">T</span>' },
+];
+
 const toolButton = (t: ToolDef) =>
   `<button class="tool" data-tool="${t.tool}" ${t.element ? `data-element="${t.element}"` : ''}
      title="${t.title}${t.key ? ` (${t.key})` : ''}">${t.icon}${t.key ? `<span class="key">${t.key}</span>` : ''}</button>`;
@@ -121,16 +128,18 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
       <input type="file" id="file-input" accept=".mol,.sdf,.sd,.smi,.smiles,.txt,.json,.mdl" hidden>
     </div>
     <div class="actions">
-      <button id="undo" title="되돌리기 (Ctrl+Z)">↶ 되돌리기</button>
-      <button id="redo" title="다시하기 (Ctrl+Y / Ctrl+Shift+Z)">↷ 다시하기</button>
+      <button id="undo" title="되돌리기 (Ctrl+Z)">↶</button>
+      <button id="redo" title="다시하기 (Ctrl+Y / Ctrl+Shift+Z)">↷</button>
       <span class="sep"></span>
       <button id="rot-ccw" title="반시계 방향 15° 회전 (선택 영역 또는 전체)">⟲ 15°</button>
       <button id="rot-cw" title="시계 방향 15° 회전 (선택 영역 또는 전체)">⟳ 15°</button>
       <button id="flip-h" title="좌우 반전">⇋ 좌우</button>
       <button id="flip-v" title="상하 반전">⇵ 상하</button>
+      <button id="cleanup" title="구조 정리 — 결합 길이·각도를 깔끔하게 (선택한 구조 또는 전체, Ctrl+Shift+K)">✨ 정리</button>
       <span class="sep"></span>
-      <button id="reset-view" title="화면 맞춤">화면 맞춤</button>
-      <button id="clear" title="모두 지우기">모두 지우기</button>
+      <button id="reset-view" title="화면 맞춤">⤢ 맞춤</button>
+      <button id="clear" title="모두 지우기">🗑 지우기</button>
+      <button id="theme" title="다크 모드 전환">🌙</button>
     </div>
   </header>
   <aside class="toolbar">
@@ -141,6 +150,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
       <button class="tool" id="ptable-btn" data-tool="atom" title="주기율표에서 원소 선택"><span class="el" id="ptable-el">…</span></button>
     </div>
     <div class="group">${OTHER_TOOLS.map(toolButton).join('')}</div>
+    <div class="group">${ANNOTATION_TOOLS.map(toolButton).join('')}</div>
   </aside>
   <main class="canvas-wrap">
     <svg id="canvas"></svg>
@@ -163,7 +173,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
   <aside class="info" id="info"></aside>
   <footer class="statusbar">
     <span id="counts"></span>
-    <span class="hint" title="단축키">Ctrl+Z/Y 되돌리기·다시 · Ctrl+C/X/V 복사·잘라내기·붙여넣기 (SMILES/Molfile 붙여넣기 가능) · Ctrl+O 열기 · Ctrl+S 저장 · V 선택 · E 지우개 · 원자 위에서 키 입력: C N O S P F I B H · L=Cl · R=Br · +/− 전하 · Enter 라벨 입력 · Delete 지우기 | 휠: 확대 · 우클릭/Space 드래그: 이동</span>
+    <span class="hint" title="단축키">Ctrl+Z/Y 되돌리기·다시 · Ctrl+C/X/V 복사·잘라내기·붙여넣기 (SMILES/Molfile 붙여넣기 가능) · Ctrl+O 열기 · Ctrl+S 저장 · Ctrl+Shift+K 정리 · 7 화살표 · 8 텍스트 · V 선택 · E 지우개 · 원자 위에서 키 입력: C N O S P F I B H · L=Cl · R=Br · +/− 전하 · Enter 라벨 입력 · Delete 지우기 | 휠: 확대 · 우클릭/Space 드래그: 이동</span>
   </footer>
 `;
 
@@ -176,11 +186,15 @@ const ptableBtn = document.querySelector<HTMLButtonElement>('#ptable-btn')!;
 const ptableEl = document.querySelector<HTMLSpanElement>('#ptable-el')!;
 
 function selectTool(tool: Tool, element?: string) {
-  editor.setTool(tool, element);
+  if (tool === 'arrow') {
+    if (element === 'forward' || element === 'equilibrium') editor.arrowKind = element;
+    editor.setTool(tool);
+  } else editor.setTool(tool, element);
   const quick = tool === 'atom' && QUICK_ELEMENTS.includes(editor.atomElement);
   toolButtons.forEach((b) => {
     let active = b.dataset.tool === tool;
     if (tool === 'atom') active = b === ptableBtn ? !quick : quick && b.dataset.element === editor.atomElement;
+    if (tool === 'arrow') active = b.dataset.tool === 'arrow' && b.dataset.element === editor.arrowKind;
     b.classList.toggle('active', active);
   });
   ptableEl.textContent = tool === 'atom' && !quick ? editor.atomElement : '…';
@@ -192,11 +206,11 @@ toolButtons.forEach((b) => {
 });
 selectTool('single');
 
-const KEYED = [...EDIT_TOOLS, ...BOND_TOOLS, ...OTHER_TOOLS].filter((t) => t.key);
+const KEYED = [...EDIT_TOOLS, ...BOND_TOOLS, ...OTHER_TOOLS, ...ANNOTATION_TOOLS].filter((t) => t.key);
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
   const t = KEYED.find((x) => x.key!.toLowerCase() === e.key.toLowerCase());
-  if (t) selectTool(t.tool);
+  if (t) selectTool(t.tool, t.element);
   if (e.key === 'Escape') ptable.hidden = true;
 });
 
@@ -247,6 +261,45 @@ function row(label: string, value: string, copy?: string): string {
   return `<div class="row"><div class="label">${label}</div><div class="value"><span>${value}</span>${btn}</div></div>`;
 }
 
+// ---------- compound name (PubChem) ----------
+
+type NameEntry = { title: string; iupac?: string } | 'pending' | 'missing' | 'error';
+const names = new Map<string, NameEntry>();
+let nameTimer: number | undefined;
+
+function lookupName(key: string) {
+  if (names.has(key)) return;
+  clearTimeout(nameTimer);
+  // Wait until the drawing settles before asking PubChem.
+  nameTimer = window.setTimeout(async () => {
+    names.set(key, 'pending');
+    updateInfo();
+    try {
+      const res = await fetch(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/inchikey/${key}/property/Title,IUPACName/JSON`);
+      if (res.status === 404) names.set(key, 'missing');
+      else if (!res.ok) names.set(key, 'error');
+      else {
+        const p = (await res.json()).PropertyTable?.Properties?.[0];
+        names.set(key, p?.Title ? { title: p.Title, iupac: p.IUPACName } : 'missing');
+      }
+    } catch {
+      names.set(key, 'error');
+    }
+    updateInfo();
+  }, 700);
+}
+
+function nameRow(key: string | undefined): string {
+  if (!key) return '';
+  const n = names.get(key);
+  if (n === undefined) lookupName(key);
+  if (n === undefined || n === 'pending') return row('이름 (PubChem)', '<span class="muted">조회 중…</span>');
+  if (n === 'missing') return row('이름 (PubChem)', '<span class="muted">PubChem에 없는 화합물</span>');
+  if (n === 'error') return row('이름 (PubChem)', '<span class="muted">조회 실패 (오프라인?)</span>');
+  const iupac = n.iupac && n.iupac.toLowerCase() !== n.title.toLowerCase() ? `<div class="muted small-name">${esc(n.iupac)}</div>` : '';
+  return row('이름 (PubChem)', `<b>${esc(n.title)}</b>${iupac}`, n.iupac ?? n.title);
+}
+
 function updateInfo() {
   const mol = editor.mol;
   counts.textContent = `원자 ${mol.atomCount} · 결합 ${mol.bondCount}`;
@@ -290,6 +343,7 @@ function updateInfo() {
 
   info.innerHTML = [
     '<h2>분자 정보</h2>',
+    frags.length === 1 ? nameRow(ids?.inchiKey) : '',
     row('분자식', formulaHtml(all), formula),
     row('분자량', mw !== undefined ? `${mw.toFixed(2)} g/mol` : '<span class="muted">알 수 없는 원소 포함</span>'),
     row('정확 질량', em !== undefined ? em.toFixed(4) : '<span class="muted">—</span>'),
@@ -299,6 +353,7 @@ function updateInfo() {
       : '',
     row('SMILES', `<span class="mono">${smilesHtml}</span>`, smilesCopy),
     ids?.inchi ? row('InChI', `<span class="mono small">${esc(ids.inchi)}</span>`, ids.inchi) : '',
+    mol.arrows.size ? row('반응 SMILES', `<span class="mono small">${esc(reactionSmiles(mol, rdkit) ?? '')}</span>`, reactionSmiles(mol, rdkit)) : '',
     ids?.inchiKey ? row('InChIKey', `<span class="mono small">${esc(ids.inchiKey)}</span>`, ids.inchiKey) : '',
     errors ? `<div class="warn-box">⚠ 원자가 오류 ${errors}개 — 빨간색 원자를 확인하세요. 분자식/분자량이 실제와 다를 수 있습니다.</div>` : '',
   ].join('');
@@ -313,7 +368,33 @@ info.addEventListener('click', (e) => {
   });
 });
 
-editor.onChange = updateInfo;
+// ---------- autosave ----------
+
+const SAVE_KEY = 'moledit:document';
+let saveTimer: number | undefined;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    try {
+      const json = editor.mol.itemIds().length ? JSON.stringify(editor.mol.toJSON()) : '';
+      if (json) localStorage.setItem(SAVE_KEY, json);
+      else localStorage.removeItem(SAVE_KEY);
+    } catch {
+      /* storage unavailable (private mode / sandboxed frame) */
+    }
+  }, 400);
+}
+
+editor.onChange = () => {
+  updateInfo();
+  scheduleSave();
+};
+try {
+  const saved = localStorage.getItem(SAVE_KEY);
+  if (saved) editor.loadDocument(JSON.parse(saved));
+} catch {
+  /* ignore a corrupt or unavailable autosave */
+}
 editor.onToolChange = (tool) => selectTool(tool);
 updateInfo();
 
@@ -338,6 +419,51 @@ document.querySelector('#flip-h')!.addEventListener('click', () => editor.flip('
 document.querySelector('#flip-v')!.addEventListener('click', () => editor.flip('v'));
 document.querySelector('#clear')!.addEventListener('click', () => editor.clear());
 document.querySelector('#reset-view')!.addEventListener('click', () => editor.resetView());
+
+// Clean-up
+async function doCleanup() {
+  if (!editor.mol.atomCount) return;
+  const rd = await getRDKit();
+  if (!rd) {
+    toast('정리에는 RDKit이 필요합니다 (인터넷 연결 확인)', true);
+    return;
+  }
+  const ids = editor.selection.size ? [...editor.selection] : undefined;
+  if (cleanUp(editor.mol, rd, ids)) editor.commit();
+  else toast('RDKit이 이 구조를 정리하지 못했습니다', true);
+}
+document.querySelector('#cleanup')!.addEventListener('click', doCleanup);
+window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    doCleanup();
+  }
+});
+
+// Theme
+const THEME_KEY = 'moledit:theme';
+const themeBtn = document.querySelector<HTMLButtonElement>('#theme')!;
+function applyTheme(dark: boolean) {
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  themeBtn.textContent = dark ? '☀️' : '🌙';
+  themeBtn.title = dark ? '라이트 모드로 전환' : '다크 모드로 전환';
+}
+let storedTheme: string | null = null;
+try {
+  storedTheme = localStorage.getItem(THEME_KEY);
+} catch {
+  /* ignore */
+}
+applyTheme(storedTheme ? storedTheme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches);
+themeBtn.addEventListener('click', () => {
+  const dark = document.documentElement.dataset.theme !== 'dark';
+  applyTheme(dark);
+  try {
+    localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
+  } catch {
+    /* ignore */
+  }
+});
 window.addEventListener('resize', () => editor.render());
 
 // ---------- import / export ----------

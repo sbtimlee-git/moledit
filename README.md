@@ -1,5 +1,7 @@
 # MolEdit
 
+**Live:** https://sbtimlee-git.github.io/moledit/
+
 ChemDraw-like chemical structure editor for the web, built with TypeScript, SVG and RDKit.js.
 
 ## Run
@@ -22,6 +24,8 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 - [x] Phase 5 — info panel: formula, MW, exact mass, elemental analysis, fragments, SMILES (RDKit canonical)
 - [x] Phase 6 — import/export: MOL (V2000; V3000 read via RDKit), SDF, SMILES (2D layout by RDKit), MolEdit JSON, SVG, PNG; drag & drop; clipboard SMILES/Molfile; stereo from wedges; InChI/InChIKey
 
+- [x] Phase 7 — clean-up (RDKit layout, keeps ids/abbreviations/stereo), reaction & equilibrium arrows, text notes, reaction SMILES, PubChem name lookup, dark mode, autosave (localStorage), GitHub Pages deployment
+
 ## Controls
 
 | Action | Result |
@@ -33,6 +37,10 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 | SMILES 입력 | Type/paste SMILES (one per line) or a Molfile |
 | `Ctrl+S` / ⬇ 내보내기 | MOL, SDF (with formula/MW/SMILES/InChIKey fields), SMILES, JSON, SVG, PNG, copy as text |
 | ⟲ ⟳ ⇋ ⇵ buttons | Rotate ±15° / flip the selection (or everything) |
+| ✨ 정리 / `Ctrl+Shift+K` | Clean up the selected structure (or everything) |
+| `7` arrow tool, ⇌ | Drag to draw a reaction arrow (Shift = free angle); click an arrow to toggle → / ⇌ |
+| `8` text tool | Click empty canvas to add text; click a text to edit (empty = delete) |
+| 🌙 | Dark mode |
 | `E` eraser | Click or drag over atoms/bonds to erase |
 | Ring tools | Click empty canvas to place, atom for spiro, bond to fuse (dashed preview) |
 | Click empty canvas | New bond |

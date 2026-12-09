@@ -10,6 +10,8 @@ import type { Vec } from '../geometry';
 import { Molecule } from '../model/molecule';
 import type { MoleculeJSON } from '../model/molecule';
 import { parseMolfile, parsedToMolecule, splitSdf, writeMolfile } from './molfile';
+import { fragments } from '../chem/formula';
+import { copyFragment } from '../editor/actions';
 
 export const JSON_FORMAT = 'moledit/1';
 
@@ -201,4 +203,25 @@ export function arrangeInRow(mols: Molecule[], gap = BOND_LEN * 2): MoleculeJSON
     x += maxX - minX + gap;
   }
   return out.toJSON();
+}
+
+/**
+ * Reaction SMILES (reactants>>products) when the drawing has an arrow:
+ * fragments behind the first arrow's midpoint are reactants, ahead are products.
+ */
+export function reactionSmiles(mol: Molecule, rdkit?: RDKitModule): string | undefined {
+  const arrow = mol.arrows.values().next().value;
+  if (!arrow) return undefined;
+  const dx = arrow.x2 - arrow.x1;
+  const dy = arrow.y2 - arrow.y1;
+  const mx = (arrow.x1 + arrow.x2) / 2;
+  const my = (arrow.y1 + arrow.y2) / 2;
+  const sides: number[][] = [[], []];
+  for (const frag of fragments(mol)) {
+    const cx = frag.reduce((s, id) => s + mol.atoms.get(id)!.x, 0) / frag.length;
+    const cy = frag.reduce((s, id) => s + mol.atoms.get(id)!.y, 0) / frag.length;
+    sides[(cx - mx) * dx + (cy - my) * dy < 0 ? 0 : 1].push(...frag);
+  }
+  const side = (ids: number[]) => (ids.length ? smilesOf(Molecule.fromJSON(copyFragment(mol, ids)), rdkit) : '');
+  return `${side(sides[0])}>>${side(sides[1])}`;
 }

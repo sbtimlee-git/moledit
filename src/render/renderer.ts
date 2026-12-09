@@ -2,11 +2,11 @@
  * Renders a Molecule (plus editor overlays) to SVG markup.
  * Full re-render on every change is fast enough for drawing-sized molecules.
  */
-import type { Atom, Bond, Molecule } from '../model/molecule';
+import type { Arrow, Atom, Bond, Molecule, TextNote } from '../model/molecule';
 import { hasValenceError } from '../model/valence';
 import { add, dist, dot, normalize, perp, scale, sub } from '../geometry';
 import type { Vec } from '../geometry';
-import { labelExit, labelSvg, layoutLabel } from './labels';
+import { labelExit, labelSvg, layoutLabel, textWidth } from './labels';
 import type { LabelLayout } from './labels';
 
 export interface RenderState {
@@ -22,6 +22,10 @@ export interface RenderState {
   rubber?: { a: Vec; b: Vec };
   /** Ghost ring vertices shown under a ring tool. */
   ghostRing?: Vec[];
+  /** Hovered arrow or text id. */
+  hoverItem?: number;
+  /** Ghost arrow shown while dragging with the arrow tool. */
+  arrowPreview?: { x1: number; y1: number; x2: number; y2: number; kind: Arrow['kind'] };
   /** Mark valence errors in red (default true; off for exported images). */
   showErrors?: boolean;
 }
@@ -118,6 +122,52 @@ function renderBond(mol: Molecule, b: Bond, layouts: Layouts): string {
   return line(p1, p2) + line(add(add(p1, o), shrink), sub(add(p2, o), shrink));
 }
 
+const HEAD_LEN = 11;
+const HEAD_HALF = 4.5;
+const escXml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** SVG for a reaction arrow (filled head) or an equilibrium arrow (two half-heads). */
+export function arrowSvg(r: Omit<Arrow, 'id'>, cls = 'arrow'): string {
+  const a = { x: r.x1, y: r.y1 };
+  const b = { x: r.x2, y: r.y2 };
+  if (dist(a, b) < 1) return '';
+  const d = normalize(sub(b, a));
+  const n = perp(d);
+  const pt = (p: Vec) => `${f(p.x)},${f(p.y)}`;
+  if (r.kind === 'equilibrium') {
+    const o = scale(n, 3);
+    const [a1, b1] = [sub(a, o), sub(b, o)]; // upper line →
+    const [a2, b2] = [add(a, o), add(b, o)]; // lower line ←
+    const barb1 = sub(sub(b1, scale(d, HEAD_LEN)), scale(n, HEAD_HALF));
+    const barb2 = add(add(a2, scale(d, HEAD_LEN)), scale(n, HEAD_HALF));
+    return (
+      `<g class="${cls}">` +
+      line(a1, b1, 'shaft') + `<polyline class="barb" points="${pt(barb1)} ${pt(b1)}"/>` +
+      line(b2, a2, 'shaft') + `<polyline class="barb" points="${pt(barb2)} ${pt(a2)}"/>` +
+      '</g>'
+    );
+  }
+  const base = sub(b, scale(d, HEAD_LEN));
+  const head = `<polygon class="head" points="${pt(b)} ${pt(add(base, scale(n, HEAD_HALF)))} ${pt(sub(base, scale(n, HEAD_HALF)))}"/>`;
+  return `<g class="${cls}">${line(a, base, 'shaft')}${head}</g>`;
+}
+
+/** Bounding box of a text note (model units). */
+export function textBox(t: TextNote): { x: number; y: number; w: number; h: number } {
+  return { x: t.x, y: t.y - 9, w: Math.max(8, textWidth(t.text, 'main')), h: 18 };
+}
+
+function itemHighlight(mol: Molecule, id: number, cls: string): string {
+  const r = mol.arrows.get(id);
+  if (r) return line({ x: r.x1, y: r.y1 }, { x: r.x2, y: r.y2 }, cls.replace('atom', 'bond'));
+  const t = mol.texts.get(id);
+  if (t) {
+    const b = textBox(t);
+    return `<rect class="${cls}" x="${f(b.x - 3)}" y="${f(b.y - 2)}" width="${f(b.w + 6)}" height="${f(b.h + 4)}" rx="3"/>`;
+  }
+  return '';
+}
+
 export function renderMolecule(mol: Molecule, state: RenderState = {}): string {
   const out: string[] = [];
 
@@ -130,6 +180,7 @@ export function renderMolecule(mol: Molecule, state: RenderState = {}): string {
     for (const id of sel) {
       const a = mol.atoms.get(id);
       if (a) out.push(`<circle class="sel-atom" cx="${f(a.x)}" cy="${f(a.y)}" r="6"/>`);
+      else out.push(itemHighlight(mol, id, 'sel-atom'));
     }
   }
   const hv = state.hoverStyle === 'erase' ? ' erase' : '';
@@ -141,6 +192,12 @@ export function renderMolecule(mol: Molecule, state: RenderState = {}): string {
     const a = mol.atoms.get(state.hoverAtom);
     if (a) out.push(`<circle class="hover-atom${hv}" cx="${f(a.x)}" cy="${f(a.y)}" r="8"/>`);
   }
+
+  if (state.hoverItem !== undefined) out.push(itemHighlight(mol, state.hoverItem, `hover-atom${hv}`));
+
+  for (const r of mol.arrows.values()) out.push(arrowSvg(r));
+  for (const t of mol.texts.values()) out.push(`<text class="note" x="${f(t.x)}" y="${f(t.y)}">${escXml(t.text)}</text>`);
+  if (state.arrowPreview) out.push(arrowSvg(state.arrowPreview, 'arrow preview-arrow'));
 
   const layouts: Layouts = new Map();
   for (const a of mol.atoms.values()) if (isLabeled(mol, a)) layouts.set(a.id, layoutLabel(mol, a));

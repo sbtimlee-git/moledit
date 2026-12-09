@@ -3,11 +3,11 @@
  * manages pan/zoom, selection and re-renders the molecule.
  */
 import { Molecule } from '../model/molecule';
-import type { MoleculeJSON } from '../model/molecule';
+import type { ArrowKind, MoleculeJSON } from '../model/molecule';
 import { BOND_LEN, angleOf, dist, fromAngle, add, scale, snapAngle, sub } from '../geometry';
 import { toSmiles } from '../chem/smiles';
 import type { Vec } from '../geometry';
-import { renderMolecule } from '../render/renderer';
+import { renderMolecule, textBox } from '../render/renderer';
 import { ABBREVIATIONS } from '../chem/abbreviations';
 import {
   MERGE_RADIUS,
@@ -27,6 +27,7 @@ import {
   eraseBond,
   findAtomNear,
   findBondNear,
+  findArrowNear,
   moveAtoms,
   placeLabel,
   setAtomElement,
@@ -37,7 +38,16 @@ import { RING_TOOLS, addRing, ringSpec, ringVertices } from './rings';
 import type { RingTarget, RingTool } from './rings';
 
 /** Bond tools draw bonds; 'atom' stamps `atomElement`; 'label' opens a text box. */
-export type Tool = BondTool | RingTool | 'atom' | 'label' | 'charge+' | 'charge-' | 'select' | 'eraser';
+export type Tool = BondTool | RingTool | 'atom' | 'label' | 'charge+' | 'charge-' | 'select' | 'eraser' | 'arrow' | 'text';
+
+/** What is under the pointer. itemId = an arrow or text note. */
+interface Hit {
+  atomId?: number;
+  bondId?: number;
+  itemId?: number;
+}
+
+type LabelTarget = { atomId: number } | { point: Vec } | { textId: number } | { textPoint: Vec };
 
 const BOND_TOOLS: readonly string[] = ['single', 'double', 'triple', 'wedge', 'hash'];
 const isBondTool = (t: Tool): t is BondTool => BOND_TOOLS.includes(t);
@@ -70,6 +80,7 @@ interface Press {
   last: Vec;
   atomId?: number;
   bondId?: number;
+  itemId?: number;
   dragging: boolean;
   startView: { tx: number; ty: number };
 }
@@ -79,6 +90,8 @@ export class Editor {
   tool: Tool = 'single';
   /** Element placed by the 'atom' tool. */
   atomElement = 'O';
+  /** Kind of arrow the arrow tool draws. */
+  arrowKind: ArrowKind = 'forward';
   /** Selected atom ids (bonds are selected when both ends are). */
   readonly selection = new Set<number>();
   /** Called after any structural change (and after undo/redo). */
@@ -103,10 +116,12 @@ export class Editor {
   private readonly layer: SVGGElement;
   private readonly labelInput: HTMLInputElement;
   /** What the open label box edits: an existing atom, or a new atom at a point. */
-  private labelTarget?: { atomId: number } | { point: Vec };
+  private labelTarget?: LabelTarget;
   private view = { tx: 0, ty: 0, k: 1.5 };
   private hoverAtom?: number;
   private hoverBond?: number;
+  private hoverItem?: number;
+  private arrowPreview?: { x1: number; y1: number; x2: number; y2: number; kind: ArrowKind };
   private hoverPoint?: Vec;
   private press?: Press;
   private preview?: { from: Vec; to: Vec; fromAtom?: number };
@@ -190,7 +205,7 @@ export class Editor {
 
   /** Selected atoms, or every atom when nothing is selected. */
   private targetAtoms(): number[] {
-    return this.selection.size ? [...this.selection] : [...this.mol.atoms.keys()];
+    return this.selection.size ? [...this.selection] : this.mol.itemIds();
   }
 
   rotate(degrees: number): void {
@@ -228,12 +243,12 @@ export class Editor {
     let target: Vec;
     if (at === 'offset') target = { x: c.x + 30, y: c.y + 30 };
     else if (at) target = at;
-    else if (this.mol.atoms.size) {
-      const atoms = [...this.mol.atoms.values()];
+    else if (this.mol.itemIds().length) {
+      const pts = this.drawingPoints();
+      const atomYs = this.mol.atoms.size ? [...this.mol.atoms.values()].map((a) => a.y) : pts.map((a) => a.y);
       const fx = frag.atoms.map((a) => a.x);
       const halfW = (Math.max(...fx) - Math.min(...fx)) / 2;
-      const ys = atoms.map((a) => a.y);
-      target = { x: Math.max(...atoms.map((a) => a.x)) + BOND_LEN * 2 + halfW, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+      target = { x: Math.max(...pts.map((a) => a.x)) + BOND_LEN * 2 + halfW, y: (Math.min(...atomYs) + Math.max(...atomYs)) / 2 };
     } else target = { x: 0, y: 0 };
     const ids = pasteFragment(this.mol, frag, sub(target, c));
     this.selection.clear();
@@ -244,6 +259,23 @@ export class Editor {
     }
     this.changed();
     if (at === undefined) this.fitIfOffscreen();
+  }
+
+  /** Record the current state as an undo step after an external edit of `mol`. */
+  commit(): void {
+    this.changed();
+  }
+
+  /** Load a document as the new starting point (clears undo history). */
+  loadDocument(json: MoleculeJSON): void {
+    this.mol = Molecule.fromJSON(json);
+    this.selection.clear();
+    this.hoverAtom = this.hoverBond = this.hoverItem = undefined;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.committed = JSON.stringify(this.mol.toJSON());
+    this.resetView();
+    this.onChange();
   }
 
   /** Replace the whole drawing (undoable), e.g. when opening a file. */
@@ -310,7 +342,7 @@ export class Editor {
   }
 
   selectAll(): void {
-    for (const id of this.mol.atoms.keys()) this.selection.add(id);
+    for (const id of this.mol.itemIds()) this.selection.add(id);
     this.render();
   }
 
@@ -323,21 +355,37 @@ export class Editor {
     return true;
   }
 
-  /** Centre the structure (or the origin, if empty) in the viewport. */
+  /** Every point of the drawing: atoms, text anchors/ends, arrow ends. */
+  private drawingPoints(): Vec[] {
+    const pts: Vec[] = [...this.mol.atoms.values()];
+    for (const t of this.mol.texts.values()) {
+      const b = textBox(t);
+      pts.push({ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y + b.h });
+    }
+    for (const r of this.mol.arrows.values()) pts.push({ x: r.x1, y: r.y1 }, { x: r.x2, y: r.y2 });
+    return pts;
+  }
+
+  /** Centre the drawing in the viewport, zooming out if needed so it all fits. */
   resetView(): void {
     const r = this.svg.getBoundingClientRect();
-    const atoms = [...this.mol.atoms.values()];
+    const pts = this.drawingPoints();
     let cx = 0;
     let cy = 0;
-    if (atoms.length) {
-      const xs = atoms.map((a) => a.x);
-      const ys = atoms.map((a) => a.y);
-      cx = (Math.min(...xs) + Math.max(...xs)) / 2;
-      cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    let k = 1.5;
+    if (pts.length) {
+      const xs = pts.map((a) => a.x);
+      const ys = pts.map((a) => a.y);
+      const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      cx = (x0 + x1) / 2;
+      cy = (y0 + y1) / 2;
+      const margin = 60;
+      const fit = Math.min((r.width - 2 * margin) / Math.max(x1 - x0, 1), (r.height - 2 * margin) / Math.max(y1 - y0, 1));
+      if (r.width > 0 && r.height > 0) k = Math.max(0.3, Math.min(1.5, fit));
     }
-    this.view.k = 1.5;
-    this.view.tx = r.width / 2 - cx * this.view.k;
-    this.view.ty = r.height / 2 - cy * this.view.k;
+    this.view.k = k;
+    this.view.tx = r.width / 2 - cx * k;
+    this.view.ty = r.height / 2 - cy * k;
     this.render();
   }
 
@@ -352,15 +400,24 @@ export class Editor {
     return { x: this.view.tx + p.x * this.view.k, y: this.view.ty + p.y * this.view.k };
   }
 
-  private hit(p: Vec): { atomId?: number; bondId?: number } {
+  private hit(p: Vec): Hit {
     const atom = findAtomNear(this.mol, p, ATOM_HIT_PX / this.view.k);
     if (atom) return { atomId: atom.id };
     const bond = findBondNear(this.mol, p, BOND_HIT_PX / this.view.k);
-    return { bondId: bond?.id };
+    if (bond) return { bondId: bond.id };
+    const arrow = findArrowNear(this.mol, p, BOND_HIT_PX / this.view.k);
+    if (arrow) return { itemId: arrow.id };
+    const pad = 3 / this.view.k;
+    for (const t of this.mol.texts.values()) {
+      const b = textBox(t);
+      if (p.x >= b.x - pad && p.x <= b.x + b.w + pad && p.y >= b.y - pad && p.y <= b.y + b.h + pad) return { itemId: t.id };
+    }
+    return {};
   }
 
-  /** Atoms covered by an atom/bond hit. */
-  private hitAtoms(h: { atomId?: number; bondId?: number }): number[] {
+  /** Selectable ids covered by a hit (a bond covers both its atoms). */
+  private hitAtoms(h: Hit): number[] {
+    if (h.itemId !== undefined) return [h.itemId];
     if (h.atomId !== undefined) return [h.atomId];
     const b = h.bondId !== undefined ? this.mol.bonds.get(h.bondId) : undefined;
     return b ? [b.a1, b.a2] : [];
@@ -371,13 +428,14 @@ export class Editor {
     const h = this.hit(p);
     if (h.atomId !== undefined) eraseAtom(this.mol, h.atomId);
     else if (h.bondId !== undefined) eraseBond(this.mol, h.bondId);
+    else if (h.itemId !== undefined) this.mol.removeItem(h.itemId);
     else return false;
     this.pruneSelection();
     return true;
   }
 
   private pruneSelection(): void {
-    for (const id of this.selection) if (!this.mol.atoms.has(id)) this.selection.delete(id);
+    for (const id of this.selection) if (!this.mol.hasItem(id)) this.selection.delete(id);
   }
 
   // ---------- pointer handling ----------
@@ -429,7 +487,7 @@ export class Editor {
     if (!p) {
       this.hoverPoint = cur;
       const h = this.hit(cur);
-      this.setHover(h.atomId, h.bondId, isRingTool(this.tool));
+      this.setHover(h.atomId, h.bondId, isRingTool(this.tool), h.itemId);
       return;
     }
     const moved = dist(p.screen, { x: e.clientX, y: e.clientY });
@@ -452,6 +510,11 @@ export class Editor {
         this.eraseAt(cur);
         break;
       case 'draw':
+        if (this.tool === 'arrow') {
+          this.arrowPreview = this.computeArrow(p.model, cur, e.shiftKey);
+          this.hoverItem = undefined;
+          break;
+        }
         // Only bond and atom tools draw by dragging.
         if (!isBondTool(this.tool) && this.tool !== 'atom') return;
         this.preview = this.computePreview(p, cur);
@@ -459,6 +522,14 @@ export class Editor {
         break;
     }
     this.render();
+  }
+
+  /** Arrow from `from` towards the cursor, snapped to 15° steps unless Shift is held. */
+  private computeArrow(from: Vec, cursor: Vec, free: boolean): { x1: number; y1: number; x2: number; y2: number; kind: ArrowKind } {
+    const len = Math.max(BOND_LEN * 0.75, dist(from, cursor));
+    const ang = free ? angleOf(sub(cursor, from)) : snapAngle(angleOf(sub(cursor, from)), 15);
+    const to = add(from, fromAngle(ang, len));
+    return { x1: from.x, y1: from.y, x2: to.x, y2: to.y, kind: this.arrowKind };
   }
 
   /** Ghost bond: fixed length, snapped to 30°, or snapped onto a nearby atom. */
@@ -490,13 +561,30 @@ export class Editor {
       this.changed();
     }
     this.preview = undefined;
+    this.arrowPreview = undefined;
     const h = this.hit(this.toModel(e));
-    this.setHover(h.atomId, h.bondId, true);
+    this.setHover(h.atomId, h.bondId, true, h.itemId);
   }
 
   /** Click or drag completed with a drawing tool. */
   private applyDraw(p: Press): void {
     const tool = this.tool;
+    if (tool === 'arrow') {
+      const r = this.arrowPreview;
+      const hitArrow = p.itemId !== undefined ? this.mol.arrows.get(p.itemId) : undefined;
+      if (p.dragging && r) this.mol.addArrow(r.x1, r.y1, r.x2, r.y2, r.kind);
+      else if (!p.dragging && hitArrow) hitArrow.kind = hitArrow.kind === 'forward' ? 'equilibrium' : 'forward';
+      else if (!p.dragging) this.mol.addArrow(p.model.x, p.model.y, p.model.x + BOND_LEN * 2.5, p.model.y, this.arrowKind);
+      return;
+    }
+    if (tool === 'text' || (tool === 'label' && p.itemId !== undefined && this.mol.texts.has(p.itemId))) {
+      if (p.dragging) return;
+      if (p.itemId !== undefined && this.mol.texts.has(p.itemId)) this.openLabel({ textId: p.itemId });
+      else if (p.itemId === undefined && p.atomId === undefined && p.bondId === undefined) this.openLabel({ textPoint: p.model });
+      return;
+    }
+    // Other tools ignore clicks on arrows/texts.
+    if (!p.dragging && p.itemId !== undefined) return;
     if (p.dragging && this.preview) {
       const { from, to, fromAtom } = this.preview;
       const startId = fromAtom ?? this.mol.addAtom('C', from.x, from.y).id;
@@ -572,8 +660,9 @@ export class Editor {
       if (this.deleteSelection()) return;
       if (atomId !== undefined) eraseAtom(this.mol, atomId);
       else if (this.hoverBond !== undefined) eraseBond(this.mol, this.hoverBond);
+      else if (this.hoverItem !== undefined) this.mol.removeItem(this.hoverItem);
       else return;
-      this.hoverAtom = this.hoverBond = undefined;
+      this.hoverAtom = this.hoverBond = this.hoverItem = undefined;
       this.changed();
       return;
     }
@@ -621,11 +710,18 @@ export class Editor {
     return input;
   }
 
-  private openLabel(target: { atomId: number } | { point: Vec }): void {
+  private openLabel(target: LabelTarget): void {
     this.labelTarget = target;
     let pos: Vec;
     let text = '';
-    if ('atomId' in target) {
+    const textMode = 'textId' in target || 'textPoint' in target;
+    if ('textId' in target) {
+      const n = this.mol.texts.get(target.textId)!;
+      pos = n;
+      text = n.text;
+    } else if ('textPoint' in target) {
+      pos = target.textPoint;
+    } else if ('atomId' in target) {
       const a = this.mol.atoms.get(target.atomId)!;
       pos = a;
       const ch = a.charge === 0 ? '' : (Math.abs(a.charge) > 1 ? Math.abs(a.charge) : '') + (a.charge > 0 ? '+' : '-');
@@ -635,6 +731,10 @@ export class Editor {
     }
     const s = this.toScreen(pos);
     const input = this.labelInput;
+    input.classList.toggle('text-mode', textMode);
+    if (textMode) input.removeAttribute('list');
+    else input.setAttribute('list', 'abbreviation-list');
+    input.placeholder = textMode ? '텍스트 (예: H2SO4, 가열, rt, 2 h)' : 'N, OH, OMe…';
     input.hidden = false;
     input.value = text;
     input.classList.remove('invalid');
@@ -651,6 +751,20 @@ export class Editor {
     const target = this.labelTarget;
     if (!target) return;
     const text = this.labelInput.value.trim();
+    if ('textId' in target) {
+      const n = this.mol.texts.get(target.textId);
+      if (n && text) n.text = text;
+      else if (n) this.mol.removeItem(n.id);
+      this.closeLabel();
+      this.changed();
+      return;
+    }
+    if ('textPoint' in target) {
+      if (text) this.mol.addText(target.textPoint.x, target.textPoint.y, text);
+      this.closeLabel();
+      this.changed();
+      return;
+    }
     if (text) {
       const ok = 'atomId' in target ? applyLabel(this.mol, target.atomId, text) : !!placeLabel(this.mol, target.point, text);
       if (!ok) {
@@ -670,10 +784,11 @@ export class Editor {
 
   // ---------- rendering ----------
 
-  private setHover(atomId?: number, bondId?: number, force = false): void {
-    if (!force && atomId === this.hoverAtom && bondId === this.hoverBond) return;
+  private setHover(atomId?: number, bondId?: number, force = false, itemId?: number): void {
+    if (!force && atomId === this.hoverAtom && bondId === this.hoverBond && itemId === this.hoverItem) return;
     this.hoverAtom = atomId;
     this.hoverBond = bondId;
+    this.hoverItem = itemId;
     this.render();
   }
 
@@ -706,6 +821,8 @@ export class Editor {
     this.layer.innerHTML = renderMolecule(this.mol, {
       hoverAtom: ringTool ? undefined : this.hoverAtom,
       hoverBond: ringTool ? undefined : this.hoverBond,
+      hoverItem: ringTool ? undefined : this.hoverItem,
+      arrowPreview: this.arrowPreview,
       hoverStyle: this.tool === 'eraser' ? 'erase' : 'normal',
       preview: this.preview,
       selection: this.selection,

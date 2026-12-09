@@ -2,7 +2,7 @@
  * Pure drawing operations on a Molecule. The editor UI maps mouse gestures
  * onto these, which keeps the chemistry-editing logic unit-testable.
  */
-import type { Atom, Bond, BondOrder, BondStereo, Molecule, MoleculeJSON } from '../model/molecule';
+import type { Arrow, Atom, Bond, BondOrder, BondStereo, Molecule, MoleculeJSON } from '../model/molecule';
 import { BOND_LEN, add, angleOf, dist, distToSegment, fromAngle, sub, wrapAngle } from '../geometry';
 import type { Vec } from '../geometry';
 import { resolveLabel } from '../chem/abbreviations';
@@ -208,65 +208,93 @@ export function changeCharge(mol: Molecule, atomId: number, delta: number): void
 
 // ---------- selection ----------
 
+/** Atoms, arrows (midpoint) and texts (anchor) inside the rectangle. */
 export function atomsInRect(mol: Molecule, a: Vec, b: Vec): number[] {
   const [x0, x1] = [Math.min(a.x, b.x), Math.max(a.x, b.x)];
   const [y0, y1] = [Math.min(a.y, b.y), Math.max(a.y, b.y)];
-  return [...mol.atoms.values()].filter((p) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1).map((p) => p.id);
+  const inside = (p: Vec) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
+  return [
+    ...[...mol.atoms.values()].filter(inside),
+    ...[...mol.arrows.values()].filter((r) => inside({ x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 })),
+    ...[...mol.texts.values()].filter(inside),
+  ].map((p) => p.id);
 }
 
-export function moveAtoms(mol: Molecule, ids: Iterable<number>, d: Vec): void {
+/** Points of the given items (atoms, both arrow ends, text anchors). */
+function itemPoints(mol: Molecule, ids: Iterable<number>): Vec[] {
+  const pts: Vec[] = [];
   for (const id of ids) {
-    const a = mol.atoms.get(id);
-    if (a) {
-      a.x += d.x;
-      a.y += d.y;
+    const a = mol.atoms.get(id) ?? mol.texts.get(id);
+    if (a) pts.push({ x: a.x, y: a.y });
+    const r = mol.arrows.get(id);
+    if (r) pts.push({ x: r.x1, y: r.y1 }, { x: r.x2, y: r.y2 });
+  }
+  return pts;
+}
+
+/** Apply a point mapping to every coordinate of the given items. */
+export function transformItems(mol: Molecule, ids: Iterable<number>, f: (p: Vec) => Vec): void {
+  for (const id of ids) {
+    const a = mol.atoms.get(id) ?? mol.texts.get(id);
+    if (a) Object.assign(a, f({ x: a.x, y: a.y }));
+    const r = mol.arrows.get(id);
+    if (r) {
+      const p1 = f({ x: r.x1, y: r.y1 });
+      const p2 = f({ x: r.x2, y: r.y2 });
+      Object.assign(r, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
     }
   }
 }
 
+export function moveAtoms(mol: Molecule, ids: Iterable<number>, d: Vec): void {
+  transformItems(mol, ids, (p) => ({ x: p.x + d.x, y: p.y + d.y }));
+}
+
 /** Delete a set of atoms (and their bonds); neighbours left as bare isolated carbons go too. */
 export function eraseAtoms(mol: Molecule, ids: Iterable<number>): void {
-  for (const id of [...ids]) if (mol.atoms.has(id)) eraseAtom(mol, id);
+  for (const id of [...ids]) {
+    if (mol.atoms.has(id)) eraseAtom(mol, id);
+    else mol.removeItem(id);
+  }
 }
 
 // ---------- transforms & clipboard ----------
 
 function centroid(mol: Molecule, ids: number[]): Vec {
-  const pts = ids.map((id) => mol.atoms.get(id)!);
+  const pts = itemPoints(mol, ids);
   return { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length };
 }
 
-/** Rotate atoms about their centroid (radians, clockwise on screen). */
+/** Rotate items about their centroid (radians, clockwise on screen). */
 export function rotateAtoms(mol: Molecule, ids: number[], angle: number): void {
-  if (!ids.length) return;
+  if (!itemPoints(mol, ids).length) return;
   const c = centroid(mol, ids);
   const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
-  for (const id of ids) {
-    const a = mol.atoms.get(id)!;
-    const [dx, dy] = [a.x - c.x, a.y - c.y];
-    a.x = c.x + dx * cos - dy * sin;
-    a.y = c.y + dx * sin + dy * cos;
-  }
+  transformItems(mol, ids, (p) => {
+    const [dx, dy] = [p.x - c.x, p.y - c.y];
+    return { x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos };
+  });
 }
 
-/** Mirror atoms about their centroid: 'h' flips left↔right, 'v' flips top↔bottom. */
+/** Mirror items about their centroid: 'h' flips left↔right, 'v' flips top↔bottom. */
 export function flipAtoms(mol: Molecule, ids: number[], axis: 'h' | 'v'): void {
-  if (!ids.length) return;
+  if (!itemPoints(mol, ids).length) return;
   const c = centroid(mol, ids);
-  for (const id of ids) {
-    const a = mol.atoms.get(id)!;
-    if (axis === 'h') a.x = 2 * c.x - a.x;
-    else a.y = 2 * c.y - a.y;
-  }
+  transformItems(mol, ids, (p) => (axis === 'h' ? { x: 2 * c.x - p.x, y: p.y } : { x: p.x, y: 2 * c.y - p.y }));
 }
 
 /** Snapshot of the given atoms and the bonds between them. */
 export function copyFragment(mol: Molecule, ids: Iterable<number>): MoleculeJSON {
   const set = new Set(ids);
-  return {
-    atoms: [...set].map((id) => ({ ...mol.atoms.get(id)! })),
+  const frag: MoleculeJSON = {
+    atoms: [...set].filter((id) => mol.atoms.has(id)).map((id) => ({ ...mol.atoms.get(id)! })),
     bonds: [...mol.bonds.values()].filter((b) => set.has(b.a1) && set.has(b.a2)).map((b) => ({ ...b })),
   };
+  const arrows = [...set].filter((id) => mol.arrows.has(id)).map((id) => ({ ...mol.arrows.get(id)! }));
+  const texts = [...set].filter((id) => mol.texts.has(id)).map((id) => ({ ...mol.texts.get(id)! }));
+  if (arrows.length) frag.arrows = arrows;
+  if (texts.length) frag.texts = texts;
+  return frag;
 }
 
 /** Insert a copied fragment shifted by `offset`; returns the new atom ids. */
@@ -277,11 +305,32 @@ export function pasteFragment(mol: Molecule, frag: MoleculeJSON, offset: Vec): n
     idMap.set(id, mol.addAtom(element, x + offset.x, y + offset.y, rest).id);
   }
   for (const b of frag.bonds) mol.addBond(idMap.get(b.a1)!, idMap.get(b.a2)!, b.order, b.stereo);
-  return [...idMap.values()];
+  const ids = [...idMap.values()];
+  for (const r of frag.arrows ?? []) {
+    ids.push(mol.addArrow(r.x1 + offset.x, r.y1 + offset.y, r.x2 + offset.x, r.y2 + offset.y, r.kind).id);
+  }
+  for (const t of frag.texts ?? []) ids.push(mol.addText(t.x + offset.x, t.y + offset.y, t.text).id);
+  return ids;
 }
 
 /** Centre of a copied fragment (to paste it under the cursor). */
 export function fragmentCenter(frag: MoleculeJSON): Vec {
-  const n = frag.atoms.length || 1;
-  return { x: frag.atoms.reduce((s, a) => s + a.x, 0) / n, y: frag.atoms.reduce((s, a) => s + a.y, 0) / n };
+  const pts: Vec[] = [
+    ...frag.atoms,
+    ...(frag.texts ?? []),
+    ...(frag.arrows ?? []).flatMap((r) => [{ x: r.x1, y: r.y1 }, { x: r.x2, y: r.y2 }]),
+  ];
+  const n = pts.length || 1;
+  return { x: pts.reduce((s, a) => s + a.x, 0) / n, y: pts.reduce((s, a) => s + a.y, 0) / n };
+}
+
+/** Distance from p to an arrow's shaft. */
+export function findArrowNear(mol: Molecule, p: Vec, radius: number): Arrow | undefined {
+  let best: Arrow | undefined;
+  let bestD = radius;
+  for (const r of mol.arrows.values()) {
+    const d = distToSegment(p, { x: r.x1, y: r.y1 }, { x: r.x2, y: r.y2 });
+    if (d <= bestD) [best, bestD] = [r, d];
+  }
+  return best;
 }
