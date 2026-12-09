@@ -3,6 +3,7 @@
  * manages pan/zoom, selection and re-renders the molecule.
  */
 import { Molecule } from '../model/molecule';
+import type { MoleculeJSON } from '../model/molecule';
 import { angleOf, dist, fromAngle, add, snapAngle, sub } from '../geometry';
 import type { Vec } from '../geometry';
 import { renderMolecule } from '../render/renderer';
@@ -14,6 +15,11 @@ import {
   applyToolToBond,
   atomsInRect,
   changeCharge,
+  copyFragment,
+  flipAtoms,
+  fragmentCenter,
+  pasteFragment,
+  rotateAtoms,
   drawBond,
   eraseAtom,
   eraseAtoms,
@@ -46,6 +52,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const ATOM_HIT_PX = 10;
 const BOND_HIT_PX = 6;
 const DRAG_THRESHOLD_PX = 4;
+const HISTORY_LIMIT = 200;
 
 /** What the current press gesture does. */
 type Mode = 'pan' | 'draw' | 'move' | 'rubber' | 'erase';
@@ -68,8 +75,16 @@ export class Editor {
   atomElement = 'O';
   /** Selected atom ids (bonds are selected when both ends are). */
   readonly selection = new Set<number>();
-  /** Called after any structural change. */
+  /** Called after any structural change (and after undo/redo). */
   onChange: () => void = () => {};
+  /** Called when the editor switches tool by itself (e.g. to 'select' after paste). */
+  onToolChange: (tool: Tool) => void = () => {};
+
+  /** Undo history as JSON snapshots; `committed` is the current state. */
+  private undoStack: string[] = [];
+  private redoStack: string[] = [];
+  private committed: string;
+  private clipboard?: MoleculeJSON;
 
   private readonly svg: SVGSVGElement;
   private readonly layer: SVGGElement;
@@ -90,6 +105,7 @@ export class Editor {
     this.layer = document.createElementNS(SVG_NS, 'g');
     svg.appendChild(this.layer);
     this.labelInput = this.createLabelInput();
+    this.committed = JSON.stringify(this.mol.toJSON());
 
     svg.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     svg.addEventListener('pointermove', (e) => this.onPointerMove(e));
@@ -122,6 +138,78 @@ export class Editor {
     this.mol = new Molecule();
     this.selection.clear();
     this.hoverAtom = this.hoverBond = undefined;
+    this.changed();
+  }
+
+  get canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.redoStack.length > 0;
+  }
+
+  undo(): void {
+    const prev = this.undoStack.pop();
+    if (prev === undefined) return;
+    this.redoStack.push(this.committed);
+    this.restore(prev);
+  }
+
+  redo(): void {
+    const next = this.redoStack.pop();
+    if (next === undefined) return;
+    this.undoStack.push(this.committed);
+    this.restore(next);
+  }
+
+  private restore(snapshot: string): void {
+    this.committed = snapshot;
+    this.mol = Molecule.fromJSON(JSON.parse(snapshot));
+    this.selection.clear();
+    this.hoverAtom = this.hoverBond = undefined;
+    this.render();
+    this.onChange();
+  }
+
+  /** Selected atoms, or every atom when nothing is selected. */
+  private targetAtoms(): number[] {
+    return this.selection.size ? [...this.selection] : [...this.mol.atoms.keys()];
+  }
+
+  rotate(degrees: number): void {
+    rotateAtoms(this.mol, this.targetAtoms(), (degrees * Math.PI) / 180);
+    this.changed();
+  }
+
+  flip(axis: 'h' | 'v'): void {
+    flipAtoms(this.mol, this.targetAtoms(), axis);
+    this.changed();
+  }
+
+  copy(): boolean {
+    if (!this.selection.size) return false;
+    this.clipboard = copyFragment(this.mol, this.selection);
+    return true;
+  }
+
+  cut(): void {
+    if (this.copy()) this.deleteSelection();
+  }
+
+  /** Paste under the cursor (or offset from the original) and select the copy. */
+  paste(): void {
+    const frag = this.clipboard;
+    if (!frag?.atoms.length) return;
+    const c = fragmentCenter(frag);
+    const offset = this.hoverPoint ? sub(this.hoverPoint, c) : { x: 30, y: 30 };
+    const ids = pasteFragment(this.mol, frag, offset);
+    this.selection.clear();
+    ids.forEach((id) => this.selection.add(id));
+    if (this.tool !== 'select') {
+      this.setTool('select');
+      this.onToolChange('select');
+    }
     this.changed();
   }
 
@@ -364,9 +452,20 @@ export class Editor {
       e.preventDefault();
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
-      e.preventDefault();
-      this.selectAll();
+    if (e.ctrlKey || e.metaKey) {
+      const k = e.key.toLowerCase();
+      const actions: Record<string, () => void> = {
+        a: () => this.selectAll(),
+        z: () => (e.shiftKey ? this.redo() : this.undo()),
+        y: () => this.redo(),
+        c: () => this.copy(),
+        x: () => this.cut(),
+        v: () => this.paste(),
+      };
+      if (actions[k]) {
+        e.preventDefault();
+        actions[k]();
+      }
       return;
     }
     if (e.key === 'Escape' && this.selection.size) {
@@ -484,7 +583,16 @@ export class Editor {
     this.render();
   }
 
+  /** Re-render and record an undo step if the structure actually changed. */
   private changed(): void {
+    const now = JSON.stringify(this.mol.toJSON());
+    if (now !== this.committed) {
+      this.undoStack.push(this.committed);
+      if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
+      this.redoStack = [];
+      this.committed = now;
+    }
+    this.pruneSelection();
     this.render();
     this.onChange();
   }

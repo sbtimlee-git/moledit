@@ -1,6 +1,6 @@
 # MolEdit
 
-ChemDraw-like chemical structure editor for the web, built with TypeScript, SVG and (soon) RDKit.js.
+ChemDraw-like chemical structure editor for the web, built with TypeScript, SVG and RDKit.js.
 
 ## Run
 
@@ -18,8 +18,8 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 - [x] Phase 2 — atom & functional group labels, charges, periodic table
 - [x] Phase 3 — ring templates (3–8, benzene; spiro & fused with Kekulé fitting)
 - [x] Selection (click / Shift / rubber band, drag to move, Delete) & eraser tool
-- [ ] Phase 4 — selection, editing, undo/redo
-- [ ] Phase 5 — RDKit: formula, molecular weight
+- [x] Phase 4 — undo/redo, copy/cut/paste, rotate/flip
+- [x] Phase 5 — info panel: formula, MW, exact mass, elemental analysis, fragments, SMILES (RDKit canonical)
 - [ ] Phase 6 — import/export (MOL, SDF, SMILES, SVG, PNG)
 
 ## Controls
@@ -27,6 +27,9 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 | Action | Result |
 |---|---|
 | `V` select tool | Click / Shift-click / drag a rectangle; drag selected to move; `Delete` removes; `Ctrl+A`, `Esc` |
+| `Ctrl+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` | Undo / redo |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste (pasted under the cursor) |
+| ⟲ ⟳ ⇋ ⇵ buttons | Rotate ±15° / flip the selection (or everything) |
 | `E` eraser | Click or drag over atoms/bonds to erase |
 | Ring tools | Click empty canvas to place, atom for spiro, bond to fuse (dashed preview) |
 | Click empty canvas | New bond |
@@ -40,3 +43,5 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 | Hover atom + `Enter`, or `A` tool (`6`) | Type a label: `NH2`, `O-`, `OMe`, `COOH`, `Ph`, `Boc`, … |
 | Atom buttons / `…` periodic table | Click atom to set element, click empty canvas to place, drag to bond |
 | Wheel / right-drag / Space-drag | Zoom / pan |
+
+The single-file build loads RDKit.js from unpkg (needs internet for canonical SMILES); formula and masses are computed locally.

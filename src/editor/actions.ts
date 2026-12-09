@@ -2,7 +2,7 @@
  * Pure drawing operations on a Molecule. The editor UI maps mouse gestures
  * onto these, which keeps the chemistry-editing logic unit-testable.
  */
-import type { Atom, Bond, BondOrder, BondStereo, Molecule } from '../model/molecule';
+import type { Atom, Bond, BondOrder, BondStereo, Molecule, MoleculeJSON } from '../model/molecule';
 import { BOND_LEN, add, angleOf, dist, distToSegment, fromAngle, sub, wrapAngle } from '../geometry';
 import type { Vec } from '../geometry';
 import { resolveLabel } from '../chem/abbreviations';
@@ -227,4 +227,61 @@ export function moveAtoms(mol: Molecule, ids: Iterable<number>, d: Vec): void {
 /** Delete a set of atoms (and their bonds); neighbours left as bare isolated carbons go too. */
 export function eraseAtoms(mol: Molecule, ids: Iterable<number>): void {
   for (const id of [...ids]) if (mol.atoms.has(id)) eraseAtom(mol, id);
+}
+
+// ---------- transforms & clipboard ----------
+
+function centroid(mol: Molecule, ids: number[]): Vec {
+  const pts = ids.map((id) => mol.atoms.get(id)!);
+  return { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length };
+}
+
+/** Rotate atoms about their centroid (radians, clockwise on screen). */
+export function rotateAtoms(mol: Molecule, ids: number[], angle: number): void {
+  if (!ids.length) return;
+  const c = centroid(mol, ids);
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  for (const id of ids) {
+    const a = mol.atoms.get(id)!;
+    const [dx, dy] = [a.x - c.x, a.y - c.y];
+    a.x = c.x + dx * cos - dy * sin;
+    a.y = c.y + dx * sin + dy * cos;
+  }
+}
+
+/** Mirror atoms about their centroid: 'h' flips left↔right, 'v' flips top↔bottom. */
+export function flipAtoms(mol: Molecule, ids: number[], axis: 'h' | 'v'): void {
+  if (!ids.length) return;
+  const c = centroid(mol, ids);
+  for (const id of ids) {
+    const a = mol.atoms.get(id)!;
+    if (axis === 'h') a.x = 2 * c.x - a.x;
+    else a.y = 2 * c.y - a.y;
+  }
+}
+
+/** Snapshot of the given atoms and the bonds between them. */
+export function copyFragment(mol: Molecule, ids: Iterable<number>): MoleculeJSON {
+  const set = new Set(ids);
+  return {
+    atoms: [...set].map((id) => ({ ...mol.atoms.get(id)! })),
+    bonds: [...mol.bonds.values()].filter((b) => set.has(b.a1) && set.has(b.a2)).map((b) => ({ ...b })),
+  };
+}
+
+/** Insert a copied fragment shifted by `offset`; returns the new atom ids. */
+export function pasteFragment(mol: Molecule, frag: MoleculeJSON, offset: Vec): number[] {
+  const idMap = new Map<number, number>();
+  for (const a of frag.atoms) {
+    const { id, element, x, y, ...rest } = a;
+    idMap.set(id, mol.addAtom(element, x + offset.x, y + offset.y, rest).id);
+  }
+  for (const b of frag.bonds) mol.addBond(idMap.get(b.a1)!, idMap.get(b.a2)!, b.order, b.stereo);
+  return [...idMap.values()];
+}
+
+/** Centre of a copied fragment (to paste it under the cursor). */
+export function fragmentCenter(frag: MoleculeJSON): Vec {
+  const n = frag.atoms.length || 1;
+  return { x: frag.atoms.reduce((s, a) => s + a.x, 0) / n, y: frag.atoms.reduce((s, a) => s + a.y, 0) / n };
 }

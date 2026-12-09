@@ -5,7 +5,7 @@ import { execSync } from 'node:child_process';
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-execSync('npx vite build', { stdio: 'inherit' });
+execSync('npx vite build', { stdio: 'inherit', env: { ...process.env, VITE_RDKIT_CDN: '1' } });
 
 const dist = 'dist';
 const assets = readdirSync(join(dist, 'assets'));

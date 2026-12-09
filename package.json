@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "build:single": "node scripts/build-single.mjs"
+    "build:single": "node scripts/build-single.mjs",
+    "predev": "node scripts/copy-rdkit.mjs",
+    "prebuild": "node scripts/copy-rdkit.mjs"
   },
   "devDependencies": {
     "typescript": "~7.0.2",

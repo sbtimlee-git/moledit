@@ -14,41 +14,43 @@ export interface Abbreviation {
   /** Element of the atom bonded to the attachment point. */
   element: string;
   smiles: string;
+  /** Formula of the group itself (without the attachment), e.g. 'C6H5'. */
+  formula: string;
 }
 
-const RAW: [label: string, leftLabel: string, smiles: string][] = [
-  ['Me', 'Me', '*C'],
-  ['Et', 'Et', '*CC'],
-  ['Pr', 'Pr', '*CCC'],
-  ['iPr', 'iPr', '*C(C)C'],
-  ['Bu', 'Bu', '*CCCC'],
-  ['tBu', 'tBu', '*C(C)(C)C'],
-  ['Ph', 'Ph', '*c1ccccc1'],
-  ['Bn', 'Bn', '*Cc1ccccc1'],
-  ['Bz', 'Bz', '*C(=O)c1ccccc1'],
-  ['Ac', 'Ac', '*C(C)=O'],
-  ['OMe', 'MeO', '*OC'],
-  ['OEt', 'EtO', '*OCC'],
-  ['OAc', 'AcO', '*OC(C)=O'],
-  ['OPh', 'PhO', '*Oc1ccccc1'],
-  ['COOH', 'HOOC', '*C(=O)O'],
-  ['CO2H', 'HO2C', '*C(=O)O'],
-  ['CO2Me', 'MeO2C', '*C(=O)OC'],
-  ['CO2Et', 'EtO2C', '*C(=O)OCC'],
-  ['CHO', 'OHC', '*C=O'],
-  ['CN', 'NC', '*C#N'],
-  ['NO2', 'O2N', '*[N+](=O)[O-]'],
-  ['CF3', 'F3C', '*C(F)(F)F'],
-  ['CCl3', 'Cl3C', '*C(Cl)(Cl)Cl'],
-  ['NMe2', 'Me2N', '*N(C)C'],
-  ['NHAc', 'AcHN', '*NC(C)=O'],
-  ['SO3H', 'HO3S', '*S(=O)(=O)O'],
-  ['Boc', 'Boc', '*C(=O)OC(C)(C)C'],
-  ['Cbz', 'Cbz', '*C(=O)OCc1ccccc1'],
-  ['Ts', 'Ts', '*S(=O)(=O)c1ccc(C)cc1'],
-  ['Ms', 'Ms', '*S(C)(=O)=O'],
-  ['TMS', 'TMS', '*[Si](C)(C)C'],
-  ['TBS', 'TBS', '*[Si](C)(C)C(C)(C)C'],
+const RAW: [label: string, leftLabel: string, smiles: string, formula: string][] = [
+  ['Me', 'Me', '*C', 'CH3'],
+  ['Et', 'Et', '*CC', 'C2H5'],
+  ['Pr', 'Pr', '*CCC', 'C3H7'],
+  ['iPr', 'iPr', '*C(C)C', 'C3H7'],
+  ['Bu', 'Bu', '*CCCC', 'C4H9'],
+  ['tBu', 'tBu', '*C(C)(C)C', 'C4H9'],
+  ['Ph', 'Ph', '*c1ccccc1', 'C6H5'],
+  ['Bn', 'Bn', '*Cc1ccccc1', 'C7H7'],
+  ['Bz', 'Bz', '*C(=O)c1ccccc1', 'C7H5O'],
+  ['Ac', 'Ac', '*C(C)=O', 'C2H3O'],
+  ['OMe', 'MeO', '*OC', 'CH3O'],
+  ['OEt', 'EtO', '*OCC', 'C2H5O'],
+  ['OAc', 'AcO', '*OC(C)=O', 'C2H3O2'],
+  ['OPh', 'PhO', '*Oc1ccccc1', 'C6H5O'],
+  ['COOH', 'HOOC', '*C(=O)O', 'CHO2'],
+  ['CO2H', 'HO2C', '*C(=O)O', 'CHO2'],
+  ['CO2Me', 'MeO2C', '*C(=O)OC', 'C2H3O2'],
+  ['CO2Et', 'EtO2C', '*C(=O)OCC', 'C3H5O2'],
+  ['CHO', 'OHC', '*C=O', 'CHO'],
+  ['CN', 'NC', '*C#N', 'CN'],
+  ['NO2', 'O2N', '*[N+](=O)[O-]', 'NO2'],
+  ['CF3', 'F3C', '*C(F)(F)F', 'CF3'],
+  ['CCl3', 'Cl3C', '*C(Cl)(Cl)Cl', 'CCl3'],
+  ['NMe2', 'Me2N', '*N(C)C', 'C2H6N'],
+  ['NHAc', 'AcHN', '*NC(C)=O', 'C2H4NO'],
+  ['SO3H', 'HO3S', '*S(=O)(=O)O', 'HO3S'],
+  ['Boc', 'Boc', '*C(=O)OC(C)(C)C', 'C5H9O2'],
+  ['Cbz', 'Cbz', '*C(=O)OCc1ccccc1', 'C8H7O2'],
+  ['Ts', 'Ts', '*S(=O)(=O)c1ccc(C)cc1', 'C7H7O2S'],
+  ['Ms', 'Ms', '*S(C)(=O)=O', 'CH3O2S'],
+  ['TMS', 'TMS', '*[Si](C)(C)C', 'C3H9Si'],
+  ['TBS', 'TBS', '*[Si](C)(C)C(C)(C)C', 'C6H15Si'],
 ];
 
 /** First atom after the attachment point in the SMILES, e.g. '*[N+](=O)…' → 'N'. */
@@ -61,7 +63,10 @@ function attachmentElement(smiles: string): string {
 }
 
 export const ABBREVIATIONS: ReadonlyMap<string, Abbreviation> = new Map(
-  RAW.map(([label, leftLabel, smiles]) => [label, { label, leftLabel, smiles, element: attachmentElement(smiles) }]),
+  RAW.map(([label, leftLabel, smiles, formula]) => [
+    label,
+    { label, leftLabel, smiles, formula, element: attachmentElement(smiles) },
+  ]),
 );
 
 export function getAbbreviation(label: string | undefined): Abbreviation | undefined {

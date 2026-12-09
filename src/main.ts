@@ -2,6 +2,12 @@ import './style.css';
 import { Editor } from './editor/editor';
 import type { Tool } from './editor/editor';
 import { ELEMENTS, tablePosition } from './chem/elements';
+import { composition, elementalAnalysis, exactMass, formulaString, fragments, hillOrder, molecularWeight } from './chem/formula';
+import type { FormulaResult } from './chem/formula';
+import { toSmiles } from './chem/smiles';
+import { canonicalSmiles, loadRDKit } from './chem/rdkit';
+import type { RDKitModule } from './chem/rdkit';
+import { hasValenceError } from './model/valence';
 
 interface ToolDef {
   tool: Tool;
@@ -89,6 +95,14 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
   <header class="topbar">
     <span class="brand">MolEdit</span>
     <div class="actions">
+      <button id="undo" title="되돌리기 (Ctrl+Z)">↶ 되돌리기</button>
+      <button id="redo" title="다시하기 (Ctrl+Y / Ctrl+Shift+Z)">↷ 다시하기</button>
+      <span class="sep"></span>
+      <button id="rot-ccw" title="반시계 방향 15° 회전 (선택 영역 또는 전체)">⟲ 15°</button>
+      <button id="rot-cw" title="시계 방향 15° 회전 (선택 영역 또는 전체)">⟳ 15°</button>
+      <button id="flip-h" title="좌우 반전">⇋ 좌우</button>
+      <button id="flip-v" title="상하 반전">⇵ 상하</button>
+      <span class="sep"></span>
       <button id="reset-view" title="화면 맞춤">화면 맞춤</button>
       <button id="clear" title="모두 지우기">모두 지우기</button>
     </div>
@@ -106,9 +120,10 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
     <svg id="canvas"></svg>
     <div id="ptable" class="ptable" hidden></div>
   </main>
+  <aside class="info" id="info"></aside>
   <footer class="statusbar">
     <span id="counts"></span>
-    <span class="hint">V 선택 · E 지우개 · 원자 위에서 키 입력: C N O S P F I B H · L=Cl · R=Br · +/− 전하 · Enter 라벨 입력 · Delete 지우기 | 휠: 확대 · 우클릭/Space 드래그: 이동</span>
+    <span class="hint" title="단축키">Ctrl+Z/Y 되돌리기·다시 · Ctrl+C/X/V 복사·잘라내기·붙여넣기 · V 선택 · E 지우개 · 원자 위에서 키 입력: C N O S P F I B H · L=Cl · R=Br · +/− 전하 · Enter 라벨 입력 · Delete 지우기 | 휠: 확대 · 우클릭/Space 드래그: 이동</span>
   </footer>
 `;
 
@@ -162,12 +177,111 @@ ptable.addEventListener('click', (e) => {
 
 // ---------- misc ----------
 
-const counts = document.querySelector<HTMLSpanElement>('#counts')!;
-editor.onChange = () => {
-  counts.textContent = `원자 ${editor.mol.atomCount} · 결합 ${editor.mol.bondCount}`;
-};
-editor.onChange();
+// ---------- analysis panel ----------
 
+const counts = document.querySelector<HTMLSpanElement>('#counts')!;
+const info = document.querySelector<HTMLElement>('#info')!;
+const undoBtn = document.querySelector<HTMLButtonElement>('#undo')!;
+const redoBtn = document.querySelector<HTMLButtonElement>('#redo')!;
+
+let rdkit: RDKitModule | undefined;
+let rdkitError: string | undefined;
+
+/** Formula with counts as subscripts and charge as superscript. */
+function formulaHtml(r: FormulaResult): string {
+  const body = hillOrder(r.composition)
+    .map((el) => {
+      const n = r.composition.get(el)!;
+      return n > 1 ? `${el}<sub>${n}</sub>` : el;
+    })
+    .join('');
+  if (!r.charge) return body;
+  const mag = Math.abs(r.charge) > 1 ? Math.abs(r.charge) : '';
+  return `${body}<sup>${mag}${r.charge > 0 ? '+' : '−'}</sup>`;
+}
+
+function row(label: string, value: string, copy?: string): string {
+  const btn = copy !== undefined ? `<button class="copy" data-copy="${copy.replace(/"/g, '&quot;')}" title="복사">⧉</button>` : '';
+  return `<div class="row"><div class="label">${label}</div><div class="value"><span>${value}</span>${btn}</div></div>`;
+}
+
+function updateInfo() {
+  const mol = editor.mol;
+  counts.textContent = `원자 ${mol.atomCount} · 결합 ${mol.bondCount}`;
+  undoBtn.disabled = !editor.canUndo;
+  redoBtn.disabled = !editor.canRedo;
+
+  if (!mol.atomCount) {
+    info.innerHTML = `<h2>분자 정보</h2><p class="muted">구조를 그리면 분자식과 분자량이 여기에 표시됩니다.</p>`;
+    return;
+  }
+  const all = composition(mol);
+  const formula = formulaString(all);
+  const mw = molecularWeight(all);
+  const em = exactMass(all);
+  const ea = elementalAnalysis(all);
+  const frags = fragments(mol);
+  const errors = [...mol.atoms.keys()].filter((id) => hasValenceError(mol, id)).length;
+
+  const rawSmiles = toSmiles(mol);
+  let smilesHtml: string;
+  let smilesCopy = rawSmiles;
+  if (rdkit) {
+    const canon = canonicalSmiles(rdkit, rawSmiles);
+    if (canon) {
+      smilesCopy = canon;
+      smilesHtml = canon;
+    } else smilesHtml = `<span class="warn">RDKit이 구조를 해석하지 못했습니다</span>`;
+  } else {
+    smilesHtml = rdkitError ? `${rawSmiles} <span class="muted">(정규화 불가: RDKit 로딩 실패)</span>` : `${rawSmiles} <span class="muted">(RDKit 로딩 중…)</span>`;
+  }
+
+  info.innerHTML = [
+    '<h2>분자 정보</h2>',
+    row('분자식', formulaHtml(all), formula),
+    row('분자량', mw !== undefined ? `${mw.toFixed(2)} g/mol` : '<span class="muted">알 수 없는 원소 포함</span>'),
+    row('정확 질량', em !== undefined ? em.toFixed(4) : '<span class="muted">—</span>'),
+    row('원소 분석', ea ? ea.map((e) => `${e.element}, ${e.percent.toFixed(2)}`).join('; ') : '—'),
+    frags.length > 1
+      ? row('조각', frags.map((ids) => formulaHtml(composition(mol, ids))).join(' · ') + ` <span class="muted">(${frags.length}개)</span>`)
+      : '',
+    row('SMILES', `<span class="mono">${smilesHtml}</span>`, smilesCopy),
+    errors ? `<div class="warn-box">⚠ 원자가 오류 ${errors}개 — 빨간색 원자를 확인하세요. 분자식/분자량이 실제와 다를 수 있습니다.</div>` : '',
+  ].join('');
+}
+
+info.addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button.copy');
+  if (!btn) return;
+  navigator.clipboard?.writeText(btn.dataset.copy ?? '').then(() => {
+    btn.textContent = '✓';
+    setTimeout(() => (btn.textContent = '⧉'), 1000);
+  });
+});
+
+editor.onChange = updateInfo;
+editor.onToolChange = (tool) => selectTool(tool);
+updateInfo();
+
+loadRDKit().then(
+  (m) => {
+    rdkit = m;
+    updateInfo();
+  },
+  (err: Error) => {
+    rdkitError = err.message;
+    updateInfo();
+  },
+);
+
+// ---------- top bar ----------
+
+undoBtn.addEventListener('click', () => editor.undo());
+redoBtn.addEventListener('click', () => editor.redo());
+document.querySelector('#rot-ccw')!.addEventListener('click', () => editor.rotate(-15));
+document.querySelector('#rot-cw')!.addEventListener('click', () => editor.rotate(15));
+document.querySelector('#flip-h')!.addEventListener('click', () => editor.flip('h'));
+document.querySelector('#flip-v')!.addEventListener('click', () => editor.flip('v'));
 document.querySelector('#clear')!.addEventListener('click', () => editor.clear());
 document.querySelector('#reset-view')!.addEventListener('click', () => editor.resetView());
 window.addEventListener('resize', () => editor.render());
