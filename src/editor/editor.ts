@@ -14,12 +14,14 @@ import {
   addBondFromAtom,
   applyLabel,
   applyToolToBond,
+  atomsInPolygon,
   atomsInRect,
   changeCharge,
   copyFragment,
   flipAtoms,
   fragmentCenter,
   pasteFragment,
+  rotateAbout,
   rotateAtoms,
   drawBond,
   eraseAtom,
@@ -30,15 +32,28 @@ import {
   findArrowNear,
   moveAtoms,
   placeLabel,
+  selectionBounds,
+  selectionCenter,
   setAtomElement,
   startChain,
 } from './actions';
 import type { BondTool } from './actions';
 import { RING_TOOLS, addRing, ringSpec, ringVertices } from './rings';
-import type { RingTarget, RingTool } from './rings';
+import type { RingOrient, RingTarget, RingTool } from './rings';
 
 /** Bond tools draw bonds; 'atom' stamps `atomElement`; 'label' opens a text box. */
-export type Tool = BondTool | RingTool | 'atom' | 'label' | 'charge+' | 'charge-' | 'select' | 'eraser' | 'arrow' | 'text';
+export type Tool =
+  | BondTool
+  | RingTool
+  | 'atom'
+  | 'label'
+  | 'charge+'
+  | 'charge-'
+  | 'select'
+  | 'lasso'
+  | 'eraser'
+  | 'arrow'
+  | 'text';
 
 /** What is under the pointer. itemId = an arrow or text note. */
 interface Hit {
@@ -52,6 +67,7 @@ type LabelTarget = { atomId: number } | { point: Vec } | { textId: number } | { 
 const BOND_TOOLS: readonly string[] = ['single', 'double', 'triple', 'wedge', 'hash'];
 const isBondTool = (t: Tool): t is BondTool => BOND_TOOLS.includes(t);
 const isRingTool = (t: Tool): t is RingTool => (RING_TOOLS as readonly string[]).includes(t);
+const isSelectTool = (t: Tool) => t === 'select' || t === 'lasso';
 
 /** Keys that set the element of the hovered atom (ChemDraw-style hotkeys). */
 const ELEMENT_KEYS: Record<string, string> = {
@@ -63,6 +79,9 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const ATOM_HIT_PX = 10;
 const BOND_HIT_PX = 6;
 const DRAG_THRESHOLD_PX = 4;
+/** Rotation handle: distance above the selection frame and hit radius (px). */
+const HANDLE_OFFSET_PX = 30;
+const HANDLE_HIT_PX = 10;
 const HISTORY_LIMIT = 200;
 /** Clipboard flavour carrying the exact drawing between MolEdit windows. */
 const CLIP_MIME = 'application/x-moledit+json';
@@ -71,7 +90,7 @@ const isTextField = (t: EventTarget | null) =>
   t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || (t instanceof HTMLElement && t.isContentEditable);
 
 /** What the current press gesture does. */
-type Mode = 'pan' | 'draw' | 'move' | 'rubber' | 'erase';
+type Mode = 'pan' | 'draw' | 'move' | 'rubber' | 'lasso' | 'rotate' | 'erase';
 
 interface Press {
   mode: Mode;
@@ -83,6 +102,10 @@ interface Press {
   itemId?: number;
   dragging: boolean;
   startView: { tx: number; ty: number };
+  /** Rotation gesture: pivot, starting pointer angle, angle applied so far. */
+  pivot?: Vec;
+  startAngle?: number;
+  applied?: number;
 }
 
 export class Editor {
@@ -126,6 +149,12 @@ export class Editor {
   private press?: Press;
   private preview?: { from: Vec; to: Vec; fromAtom?: number };
   private rubber?: { a: Vec; b: Vec };
+  private lasso?: Vec[];
+  /** Ring placed by press-and-drag: target and cursor-driven orientation. */
+  private ringDrag?: { target: RingTarget; orient: RingOrient };
+  /** Degrees shown next to the rotation handle while rotating. */
+  private rotateText?: string;
+  private handleHot = false;
   private spaceDown = false;
 
   constructor(svg: SVGSVGElement) {
@@ -161,6 +190,7 @@ export class Editor {
     this.tool = tool;
     if (element) this.atomElement = element;
     this.svg.classList.toggle('tool-select', tool === 'select');
+    this.svg.classList.toggle('tool-lasso', tool === 'lasso');
     this.svg.classList.toggle('tool-eraser', tool === 'eraser');
     this.render();
   }
@@ -253,7 +283,7 @@ export class Editor {
     const ids = pasteFragment(this.mol, frag, sub(target, c));
     this.selection.clear();
     ids.forEach((id) => this.selection.add(id));
-    if (this.tool !== 'select') {
+    if (!isSelectTool(this.tool)) {
       this.setTool('select');
       this.onToolChange('select');
     }
@@ -447,10 +477,16 @@ export class Editor {
     const pan = e.button === 1 || e.button === 2 || this.spaceDown;
     const h = pan ? {} : this.hit(model);
     let mode: Mode = 'draw';
+    let rot: Pick<Press, 'pivot' | 'startAngle' | 'applied'> = {};
 
     if (pan) {
       mode = 'pan';
-    } else if (this.tool === 'select') {
+    } else if (isSelectTool(this.tool) && this.onHandle(model)) {
+      const pivot = selectionCenter(this.mol, this.selection)!;
+      mode = 'rotate';
+      rot = { pivot, startAngle: angleOf(sub(model, pivot)), applied: 0 };
+      this.rotateText = '0°';
+    } else if (isSelectTool(this.tool)) {
       const ids = this.hitAtoms(h);
       if (ids.length) {
         const already = ids.every((id) => this.selection.has(id));
@@ -460,9 +496,12 @@ export class Editor {
           ids.forEach((id) => this.selection.add(id));
         }
         mode = 'move';
+      } else if (!e.shiftKey && this.insideFrame(model)) {
+        mode = 'move'; // drag anywhere inside the selection frame moves it
       } else {
         if (!e.shiftKey) this.selection.clear();
-        mode = 'rubber';
+        mode = this.tool === 'lasso' ? 'lasso' : 'rubber';
+        if (mode === 'lasso') this.lasso = [model];
       }
       this.render();
     } else if (this.tool === 'eraser') {
@@ -478,7 +517,29 @@ export class Editor {
       ...h,
       dragging: false,
       startView: { tx: this.view.tx, ty: this.view.ty },
+      ...rot,
     };
+  }
+
+  /** Selection frame and rotation handle position (model units), if shown. */
+  private frame(): { x0: number; y0: number; x1: number; y1: number; handle: Vec; px: number } | undefined {
+    if (!isSelectTool(this.tool) || this.selection.size < 2) return undefined;
+    const b = selectionBounds(this.mol, this.selection);
+    if (!b) return undefined;
+    const px = 1 / this.view.k;
+    return { ...b, px, handle: { x: (b.x0 + b.x1) / 2, y: b.y0 - (8 + HANDLE_OFFSET_PX) * px } };
+  }
+
+  private onHandle(p: Vec): boolean {
+    const f = this.frame();
+    return !!f && dist(p, f.handle) <= HANDLE_HIT_PX / this.view.k;
+  }
+
+  private insideFrame(p: Vec): boolean {
+    const f = this.frame();
+    if (!f) return false;
+    const pad = 8 * f.px;
+    return p.x >= f.x0 - pad && p.x <= f.x1 + pad && p.y >= f.y0 - pad && p.y <= f.y1 + pad;
   }
 
   private onPointerMove(e: PointerEvent): void {
@@ -486,8 +547,13 @@ export class Editor {
     const cur = this.toModel(e);
     if (!p) {
       this.hoverPoint = cur;
-      const h = this.hit(cur);
-      this.setHover(h.atomId, h.bondId, isRingTool(this.tool), h.itemId);
+      const hot = this.onHandle(cur);
+      if (hot !== this.handleHot) {
+        this.handleHot = hot;
+        this.svg.classList.toggle('on-handle', hot);
+      }
+      const h = hot ? {} : this.hit(cur);
+      this.setHover(h.atomId, h.bondId, isRingTool(this.tool) || hot, h.itemId);
       return;
     }
     const moved = dist(p.screen, { x: e.clientX, y: e.clientY });
@@ -506,6 +572,23 @@ export class Editor {
       case 'rubber':
         this.rubber = { a: p.model, b: cur };
         break;
+      case 'lasso': {
+        const pts = (this.lasso ??= [p.model]);
+        if (dist(pts[pts.length - 1], cur) * this.view.k >= 3) pts.push(cur);
+        break;
+      }
+      case 'rotate': {
+        // Free rotation; Shift snaps the total angle to 15° steps.
+        let total = angleOf(sub(cur, p.pivot!)) - p.startAngle!;
+        total = Math.atan2(Math.sin(total), Math.cos(total));
+        if (e.shiftKey) total = snapAngle(total, 15);
+        rotateAbout(this.mol, this.selection, p.pivot!, total - p.applied!);
+        p.applied = total;
+        p.last = cur;
+        // Clockwise on screen = positive (y points down).
+        this.rotateText = `${Math.round((total * 180) / Math.PI)}°`;
+        break;
+      }
       case 'erase':
         this.eraseAt(cur);
         break;
@@ -515,6 +598,10 @@ export class Editor {
           this.hoverItem = undefined;
           break;
         }
+        if (isRingTool(this.tool)) {
+          this.ringDrag = this.computeRingDrag(p, cur, e.shiftKey);
+          break;
+        }
         // Only bond and atom tools draw by dragging.
         if (!isBondTool(this.tool) && this.tool !== 'atom') return;
         this.preview = this.computePreview(p, cur);
@@ -522,6 +609,18 @@ export class Editor {
         break;
     }
     this.render();
+  }
+
+  /**
+   * Ring press-and-drag: the ring turns to follow the cursor (15° steps,
+   * Shift = free). Free rings rotate about the press point; on an atom the
+   * ring grows toward the cursor; on a bond it goes to the cursor's side.
+   */
+  private computeRingDrag(p: Press, cursor: Vec, free: boolean): { target: RingTarget; orient: RingOrient } {
+    const target = this.ringTarget(p, p.model);
+    const origin = 'atomId' in target ? this.mol.atoms.get(target.atomId)! : p.model;
+    const raw = angleOf(sub(cursor, origin));
+    return { target, orient: { angle: free ? raw : snapAngle(raw, 15), toward: cursor } };
   }
 
   /** Arrow from `from` towards the cursor, snapped to 15° steps unless Shift is held. */
@@ -549,6 +648,13 @@ export class Editor {
 
     if (p.mode === 'move') {
       if (p.dragging) this.changed();
+    } else if (p.mode === 'rotate') {
+      this.rotateText = undefined;
+      this.changed();
+    } else if (p.mode === 'lasso') {
+      if (this.lasso && p.dragging) atomsInPolygon(this.mol, this.lasso).forEach((id) => this.selection.add(id));
+      this.lasso = undefined;
+      this.render();
     } else if (p.mode === 'rubber') {
       if (this.rubber) atomsInRect(this.mol, this.rubber.a, this.rubber.b).forEach((id) => this.selection.add(id));
       this.rubber = undefined;
@@ -562,6 +668,7 @@ export class Editor {
     }
     this.preview = undefined;
     this.arrowPreview = undefined;
+    this.ringDrag = undefined;
     const h = this.hit(this.toModel(e));
     this.setHover(h.atomId, h.bondId, true, h.itemId);
   }
@@ -592,6 +699,8 @@ export class Editor {
       const bond = drawBond(this.mol, startId, to, isBondTool(tool) ? tool : 'single');
       // Atom tool: the newly created end atom gets the selected element.
       if (bond && tool === 'atom' && !before.has(bond.a2)) setAtomElement(this.mol, bond.a2, this.atomElement);
+    } else if (p.dragging && isRingTool(tool) && this.ringDrag) {
+      addRing(this.mol, this.ringDrag.target, tool, this.ringDrag.orient);
     } else if (p.dragging) {
       return; // drags with click-only tools do nothing
     } else if (isBondTool(tool)) {
@@ -811,13 +920,14 @@ export class Editor {
     this.layer.setAttribute('transform', `translate(${tx} ${ty}) scale(${k})`);
     // Ring tools preview where the ring would go instead of a hover highlight.
     const ringTool = isRingTool(this.tool) && !this.press && this.hoverPoint;
-    const ghostRing = ringTool
-      ? ringVertices(
-          this.mol,
-          this.ringTarget({ atomId: this.hoverAtom, bondId: this.hoverBond }, this.hoverPoint!),
-          ringSpec(this.tool as RingTool).size,
-        )
-      : undefined;
+    const size = isRingTool(this.tool) ? ringSpec(this.tool).size : 0;
+    const ghostRing = this.ringDrag
+      ? ringVertices(this.mol, this.ringDrag.target, size, this.ringDrag.orient)
+      : ringTool
+        ? ringVertices(this.mol, this.ringTarget({ atomId: this.hoverAtom, bondId: this.hoverBond }, this.hoverPoint!), size)
+        : undefined;
+    const frame = this.frame();
+    const rotating = this.press?.mode === 'rotate';
     this.layer.innerHTML = renderMolecule(this.mol, {
       hoverAtom: ringTool ? undefined : this.hoverAtom,
       hoverBond: ringTool ? undefined : this.hoverBond,
@@ -827,7 +937,15 @@ export class Editor {
       preview: this.preview,
       selection: this.selection,
       rubber: this.rubber,
+      lasso: this.lasso,
       ghostRing,
+      selectionFrame: frame && {
+        ...frame,
+        // While rotating, the handle follows the pointer around the pivot.
+        handle: rotating ? this.press!.last : frame.handle,
+        angleText: rotating ? this.rotateText : undefined,
+        hot: this.handleHot || rotating,
+      },
     });
   }
 }

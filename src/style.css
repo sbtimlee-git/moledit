@@ -117,6 +117,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 #canvas .rubber { fill: rgba(42, 127, 255, 0.08); stroke: var(--accent); stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
 #canvas .ghost-ring { fill: rgba(42, 127, 255, 0.06); stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 4 3; }
 #canvas.tool-select { cursor: default; }
+#canvas.tool-lasso { cursor: crosshair; }
+#canvas.on-handle { cursor: grab; }
+#canvas .lasso { fill: rgba(42, 127, 255, 0.08); stroke: var(--accent); stroke-dasharray: 4 3; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+#canvas .sel-frame { fill: none; stroke: var(--accent); stroke-opacity: 0.6; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+#canvas .rotate-handle { fill: var(--canvas); stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+#canvas .rotate-handle.hot { fill: var(--accent); }
+#canvas .rotate-glyph { fill: none; stroke: var(--accent); stroke-width: 1.2; vector-effect: non-scaling-stroke; pointer-events: none; }
+#canvas .rotate-handle.hot + .rotate-glyph { stroke: #fff; }
+#canvas .rotate-angle { fill: var(--accent); font-family: system-ui, sans-serif; font-weight: 600; pointer-events: none; }
 #canvas.tool-eraser { cursor: cell; }
 
 .statusbar {

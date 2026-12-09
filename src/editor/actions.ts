@@ -55,7 +55,7 @@ export function findBondNear(mol: Molecule, p: Vec, radius: number): Bond | unde
  *  - one neighbour  → ±120°, chosen to continue a zig-zag and avoid crowding
  *  - otherwise      → bisector of the largest free angular gap
  */
-export function autoBondAngle(mol: Molecule, atomId: number): number {
+export function autoBondAngle(mol: Molecule, atomId: number, newOrder: BondOrder = 1): number {
   const atom = mol.atoms.get(atomId)!;
   const nbrs = mol.neighbors(atomId);
   if (nbrs.length === 0) return DEFAULT_ANGLE;
@@ -63,6 +63,13 @@ export function autoBondAngle(mol: Molecule, atomId: number): number {
   const angles = nbrs.map((n) => wrapAngle(angleOf(sub(n, atom))));
   if (nbrs.length === 1) {
     const t = angles[0];
+    // sp centre (triple bond, or cumulated C=C=C): continue in a straight line.
+    const existing = mol.bondsOf(atomId)[0]?.order ?? 1;
+    if (existing === 3 || newOrder === 3 || (existing === 2 && newOrder === 2)) {
+      const straight = t + Math.PI;
+      const end = add(atom, fromAngle(straight));
+      if (!findAtomNear(mol, end, MERGE_RADIUS, atomId)) return straight;
+    }
     const cands = [t + (2 * Math.PI) / 3, t - (2 * Math.PI) / 3];
     const clearance = (a: number) => {
       const end = add(atom, fromAngle(a));
@@ -105,8 +112,29 @@ export function drawBond(mol: Molecule, fromId: number, to: Vec, tool: BondTool)
 /** Click on an atom: grow a bond in the automatic direction. */
 export function addBondFromAtom(mol: Molecule, atomId: number, tool: BondTool, angle?: number): Bond | undefined {
   const atom = mol.atoms.get(atomId)!;
-  const a = angle ?? autoBondAngle(mol, atomId);
+  const a = angle ?? autoBondAngle(mol, atomId, toolOrder(tool));
   return drawBond(mol, atomId, add(atom, fromAngle(a)), tool);
+}
+
+/**
+ * After a bond became triple, make its ends linear: a terminal atom hanging
+ * off either end is moved onto the straight continuation of the bond.
+ */
+export function straightenTriple(mol: Molecule, bondId: number): void {
+  const b = mol.bonds.get(bondId);
+  if (!b || b.order !== 3) return;
+  for (const [endId, otherId] of [[b.a1, b.a2], [b.a2, b.a1]]) {
+    const end = mol.atoms.get(endId)!;
+    const other = mol.atoms.get(otherId)!;
+    const subs = mol.neighbors(endId).filter((n) => n.id !== otherId);
+    if (subs.length !== 1) continue;
+    const s = subs[0];
+    if (mol.bondsOf(s.id).length !== 1) continue; // only move terminal atoms
+    const target = add(end, fromAngle(angleOf(sub(end, other)), dist(end, s)));
+    if (findAtomNear(mol, target, MERGE_RADIUS, s.id)) continue;
+    s.x = target.x;
+    s.y = target.y;
+  }
 }
 
 /** Click/drag on empty canvas: start a new fragment with one bond. */
@@ -119,6 +147,11 @@ export function startChain(mol: Molecule, p: Vec, tool: BondTool, angle = DEFAUL
 export function applyToolToBond(mol: Molecule, bondId: number, tool: BondTool): void {
   const b = mol.bonds.get(bondId);
   if (!b) return;
+  applyToolToBondInner(b, tool);
+  if (b.order === 3) straightenTriple(mol, bondId);
+}
+
+function applyToolToBondInner(b: Bond, tool: BondTool): void {
   switch (tool) {
     case 'single':
       if (b.stereo !== 'none') {
@@ -268,12 +301,55 @@ function centroid(mol: Molecule, ids: number[]): Vec {
 /** Rotate items about their centroid (radians, clockwise on screen). */
 export function rotateAtoms(mol: Molecule, ids: number[], angle: number): void {
   if (!itemPoints(mol, ids).length) return;
-  const c = centroid(mol, ids);
+  rotateAbout(mol, ids, centroid(mol, ids), angle);
+}
+
+/** Rotate items about an explicit pivot point. */
+export function rotateAbout(mol: Molecule, ids: Iterable<number>, c: Vec, angle: number): void {
   const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
   transformItems(mol, ids, (p) => {
     const [dx, dy] = [p.x - c.x, p.y - c.y];
     return { x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos };
   });
+}
+
+/** Centroid of the given items, or undefined if none have coordinates. */
+export function selectionCenter(mol: Molecule, ids: Iterable<number>): Vec | undefined {
+  const list = [...ids];
+  return itemPoints(mol, list).length ? centroid(mol, list) : undefined;
+}
+
+/** Axis-aligned bounding box of the given items. */
+export function selectionBounds(mol: Molecule, ids: Iterable<number>): { x0: number; y0: number; x1: number; y1: number } | undefined {
+  const pts = itemPoints(mol, ids);
+  if (!pts.length) return undefined;
+  return {
+    x0: Math.min(...pts.map((p) => p.x)),
+    y0: Math.min(...pts.map((p) => p.y)),
+    x1: Math.max(...pts.map((p) => p.x)),
+    y1: Math.max(...pts.map((p) => p.y)),
+  };
+}
+
+/** Even-odd point-in-polygon test. */
+export function pointInPolygon(p: Vec, poly: Vec[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [a, b] = [poly[i], poly[j]];
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/** Atoms, arrows (midpoint) and texts (anchor) inside a freehand (lasso) polygon. */
+export function atomsInPolygon(mol: Molecule, poly: Vec[]): number[] {
+  if (poly.length < 3) return [];
+  const inside = (p: Vec) => pointInPolygon(p, poly);
+  return [
+    ...[...mol.atoms.values()].filter(inside),
+    ...[...mol.arrows.values()].filter((r) => inside({ x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 })),
+    ...[...mol.texts.values()].filter(inside),
+  ].map((p) => p.id);
 }
 
 /** Mirror items about their centroid: 'h' flips left↔right, 'v' flips top↔bottom. */

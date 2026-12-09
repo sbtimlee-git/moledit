@@ -30,7 +30,9 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 
 | Action | Result |
 |---|---|
-| `V` select tool | Click / Shift-click / drag a rectangle; drag selected to move; `Delete` removes; `Ctrl+A`, `Esc` |
+| `V` select tool | Click / Shift-click / drag a rectangle; drag selected (or inside its frame) to move; `Delete` removes; `Ctrl+A`, `Esc` |
+| `Q` lasso tool | Drag a freehand outline to select what it encloses (Shift adds) |
+| Rotation handle (⟳ above a selection) | Drag to rotate the selection about its centre; Shift snaps to 15° |
 | `Ctrl+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` | Undo / redo |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste under the cursor. Copy also puts SMILES on the system clipboard; pasting SMILES or Molfile text from other apps draws it |
 | `Ctrl+O` / 📂 열기, drag & drop | Open `.mol`, `.sdf`, `.smi`, `.json` |
@@ -42,7 +44,8 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 | `8` text tool | Click empty canvas to add text; click a text to edit (empty = delete) |
 | 🌙 | Dark mode |
 | `E` eraser | Click or drag over atoms/bonds to erase |
-| Ring tools | Click empty canvas to place, atom for spiro, bond to fuse (dashed preview) |
+| Triple bond | Grows straight (linear sp carbon); making a bond triple straightens terminal substituents |
+| Ring tools | Click empty canvas to place, atom for spiro, bond to fuse (dashed preview). Press and drag to turn the ring toward the cursor (15° steps, Shift = free; on a bond, picks the side) |
 | Click empty canvas | New bond |
 | Click atom | Grow bond in automatic (zig-zag) direction |
 | Drag | Bond in 30° steps; drop on an atom to connect |

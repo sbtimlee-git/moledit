@@ -26,8 +26,14 @@ function polygon(center: Vec, startAngle: number, step: number, n: number): Vec[
   return Array.from({ length: n }, (_, k) => add(center, fromAngle(startAngle + k * step, r)));
 }
 
+/**
+ * Optional orientation from a press-and-drag gesture: `angle` is the
+ * direction from the press point to the cursor; `toward` is the cursor.
+ */
+export type RingOrient = { angle?: number; toward?: Vec };
+
 /** Vertex positions of a ring of size n placed at the target. */
-export function ringVertices(mol: Molecule, target: RingTarget, n: number): Vec[] {
+export function ringVertices(mol: Molecule, target: RingTarget, n: number, orient: RingOrient = {}): Vec[] {
   const step = (2 * Math.PI) / n;
 
   if ('bondId' in target) {
@@ -36,16 +42,23 @@ export function ringVertices(mol: Molecule, target: RingTarget, n: number): Vec[
     const a2 = mol.atoms.get(b.a2)!;
     const mid = scale(add(a1, a2), 0.5);
     const nrm = perp(sub(a2, a1));
-    // Put the new ring on the side with fewer existing neighbours.
-    let side = 0;
-    for (const [a, partner] of [[a1, a2], [a2, a1]]) {
-      for (const o of mol.neighbors(a.id)) {
-        if (o.id === partner.id) continue;
-        const d = dot(sub(o, mid), nrm);
-        if (Math.abs(d) > 1e-6) side += Math.sign(d);
+    let s: number;
+    const towardSide = orient.toward ? dot(sub(orient.toward, mid), nrm) : 0;
+    if (Math.abs(towardSide) > 1e-6) {
+      // Dragged: put the ring on the cursor's side of the bond.
+      s = Math.sign(towardSide);
+    } else {
+      // Put the new ring on the side with fewer existing neighbours.
+      let side = 0;
+      for (const [a, partner] of [[a1, a2], [a2, a1]]) {
+        for (const o of mol.neighbors(a.id)) {
+          if (o.id === partner.id) continue;
+          const d = dot(sub(o, mid), nrm);
+          if (Math.abs(d) > 1e-6) side += Math.sign(d);
+        }
       }
+      s = side > 0 ? -1 : 1;
     }
-    const s = side > 0 ? -1 : 1;
     const center = add(mid, scale(nrm, s * apothem(n)));
     const t1 = angleOf(sub(a1, center));
     let d = angleOf(sub(a2, center)) - t1;
@@ -56,13 +69,14 @@ export function ringVertices(mol: Molecule, target: RingTarget, n: number): Vec[
 
   if ('atomId' in target) {
     const a = mol.atoms.get(target.atomId)!;
-    const dir = mol.neighbors(a.id).length ? autoBondAngle(mol, a.id) : -Math.PI / 2;
+    const dir = orient.angle ?? (mol.neighbors(a.id).length ? autoBondAngle(mol, a.id) : -Math.PI / 2);
     const center = add(a, fromAngle(dir, circumradius(n)));
     return polygon(center, dir + Math.PI, step, n);
   }
 
   // Free-standing ring centred on the point: pointy top (hexagon), flat top for 4/8.
-  const start = -Math.PI / 2 + (n % 4 === 0 ? Math.PI / n : 0);
+  // When dragged, a vertex points at the cursor.
+  const start = orient.angle ?? -Math.PI / 2 + (n % 4 === 0 ? Math.PI / n : 0);
   return polygon(target.point, start, step, n);
 }
 
@@ -96,9 +110,9 @@ function insertRing(mol: Molecule, verts: Vec[], aromatic: boolean, phase: numbe
 }
 
 /** Add a ring at the target. Benzene picks the Kekulé phase that fits best. */
-export function addRing(mol: Molecule, target: RingTarget, tool: RingTool): number[] {
+export function addRing(mol: Molecule, target: RingTarget, tool: RingTool, orient: RingOrient = {}): number[] {
   const { size, aromatic } = ringSpec(tool);
-  const verts = ringVertices(mol, target, size);
+  const verts = ringVertices(mol, target, size, orient);
   let phase = 0;
   if (aromatic) {
     // Try both alternations on a scratch copy; keep the one with more C=C.

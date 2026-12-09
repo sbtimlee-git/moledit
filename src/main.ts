@@ -48,9 +48,15 @@ const BOND_TOOLS: ToolDef[] = [
 const EDIT_TOOLS: ToolDef[] = [
   {
     tool: 'select',
-    title: '선택 — 클릭/드래그 영역 선택, Shift로 추가, 선택한 것 드래그로 이동, Delete로 삭제',
+    title: '선택 — 클릭/드래그 영역 선택, Shift로 추가, 선택한 것 드래그로 이동, 위쪽 핸들로 회전, Delete로 삭제',
     key: 'V',
     icon: svgIcon('<rect x="3" y="3" width="18" height="18" rx="1" stroke-dasharray="3 2.5"/><path class="fill" d="M9 8 L9 19 L12 16 L14.5 20.5 L16 19.7 L13.6 15.3 L17.5 15 Z"/>'),
+  },
+  {
+    tool: 'lasso',
+    title: '자유형 선택 — 드래그로 둘러싼 영역 선택, Shift로 추가, 위쪽 핸들로 회전',
+    key: 'Q',
+    icon: svgIcon('<path stroke-dasharray="3 2.2" d="M7 15 C3 13 2.5 8 6 5.5 C9.5 3 16 3 19 6 C22 9 20 14 15 15 C12.5 15.6 10 15.5 8.5 15"/><path d="M8.5 15 C6.5 16 6.5 18.5 8.5 19.5 C9.5 20 10 21 9.5 22"/>'),
   },
   {
     tool: 'eraser',
@@ -173,7 +179,7 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
   <aside class="info" id="info"></aside>
   <footer class="statusbar">
     <span id="counts"></span>
-    <span class="hint" title="단축키">Ctrl+Z/Y 되돌리기·다시 · Ctrl+C/X/V 복사·잘라내기·붙여넣기 (SMILES/Molfile 붙여넣기 가능) · Ctrl+O 열기 · Ctrl+S 저장 · Ctrl+Shift+K 정리 · 7 화살표 · 8 텍스트 · V 선택 · E 지우개 · 원자 위에서 키 입력: C N O S P F I B H · L=Cl · R=Br · +/− 전하 · Enter 라벨 입력 · Delete 지우기 | 휠: 확대 · 우클릭/Space 드래그: 이동</span>
+    <span class="hint" title="단축키">Ctrl+Z/Y 되돌리기·다시 · Ctrl+C/X/V 복사·잘라내기·붙여넣기 (SMILES/Molfile 붙여넣기 가능) · Ctrl+O 열기 · Ctrl+S 저장 · Ctrl+Shift+K 정리 · 7 화살표 · 8 텍스트 · V 선택 · Q 자유형 선택 (선택 후 위쪽 ⟳ 핸들 드래그로 회전, Shift 15°) · 고리: 드래그로 방향 회전 · E 지우개 · 원자 위에서 키 입력: C N O S P F I B H · L=Cl · R=Br · +/− 전하 · Enter 라벨 입력 · Delete 지우기 | 휠: 확대 · 우클릭/Space 드래그: 이동</span>
   </footer>
 `;
 

@@ -28,6 +28,13 @@ export interface RenderState {
   arrowPreview?: { x1: number; y1: number; x2: number; y2: number; kind: Arrow['kind'] };
   /** Mark valence errors in red (default true; off for exported images). */
   showErrors?: boolean;
+  /** Freehand (lasso) selection path. */
+  lasso?: Vec[];
+  /**
+   * Selection frame with a rotation handle. `px` is one screen pixel in model
+   * units so the handle keeps a constant on-screen size.
+   */
+  selectionFrame?: { x0: number; y0: number; x1: number; y1: number; handle: Vec; px: number; angleText?: string; hot?: boolean };
 }
 
 const DOUBLE_OFFSET = 6;
@@ -226,6 +233,29 @@ export function renderMolecule(mol: Molecule, state: RenderState = {}): string {
     out.push(
       `<rect class="rubber" x="${f(Math.min(a.x, b.x))}" y="${f(Math.min(a.y, b.y))}" width="${f(Math.abs(a.x - b.x))}" height="${f(Math.abs(a.y - b.y))}"/>`,
     );
+  }
+  if (state.lasso && state.lasso.length > 1) {
+    const pts = state.lasso.map((p) => `${f(p.x)},${f(p.y)}`).join(' ');
+    out.push(`<polygon class="lasso" points="${pts}"/>`);
+  }
+  if (state.selectionFrame) {
+    const s = state.selectionFrame;
+    const pad = 8 * s.px;
+    const [x0, y0, x1, y1] = [s.x0 - pad, s.y0 - pad, s.x1 + pad, s.y1 + pad];
+    const cx = (x0 + x1) / 2;
+    out.push(`<rect class="sel-frame" x="${f(x0)}" y="${f(y0)}" width="${f(x1 - x0)}" height="${f(y1 - y0)}"/>`);
+    out.push(`<line class="sel-frame" x1="${f(cx)}" y1="${f(y0)}" x2="${f(s.handle.x)}" y2="${f(s.handle.y)}"/>`);
+    out.push(
+      `<circle class="rotate-handle${s.hot ? ' hot' : ''}" cx="${f(s.handle.x)}" cy="${f(s.handle.y)}" r="${f(6 * s.px)}"><title>드래그하여 회전 (Shift: 자유 회전)</title></circle>`,
+    );
+    out.push(
+      `<path class="rotate-glyph" d="M ${f(s.handle.x - 3 * s.px)} ${f(s.handle.y - 1 * s.px)} A ${f(3 * s.px)} ${f(3 * s.px)} 0 1 1 ${f(s.handle.x)} ${f(s.handle.y + 3 * s.px)}"/>`,
+    );
+    if (s.angleText) {
+      out.push(
+        `<text class="rotate-angle" x="${f(s.handle.x + 10 * s.px)}" y="${f(s.handle.y - 8 * s.px)}" font-size="${f(12 * s.px)}">${s.angleText}</text>`,
+      );
+    }
   }
 
   return out.join('');
