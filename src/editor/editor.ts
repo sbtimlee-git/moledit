@@ -23,6 +23,7 @@ import {
   pasteFragment,
   rotateAbout,
   rotateAtoms,
+  rotationPivot,
   drawBond,
   eraseAtom,
   eraseAtoms,
@@ -33,7 +34,6 @@ import {
   moveAtoms,
   placeLabel,
   selectionBounds,
-  selectionCenter,
   setAtomElement,
   startChain,
 } from './actions';
@@ -192,6 +192,8 @@ export class Editor {
     this.svg.classList.toggle('tool-select', tool === 'select');
     this.svg.classList.toggle('tool-lasso', tool === 'lasso');
     this.svg.classList.toggle('tool-eraser', tool === 'eraser');
+    this.handleHot = false;
+    this.svg.classList.remove('on-handle');
     this.render();
   }
 
@@ -239,7 +241,10 @@ export class Editor {
   }
 
   rotate(degrees: number): void {
-    rotateAtoms(this.mol, this.targetAtoms(), (degrees * Math.PI) / 180);
+    const rad = (degrees * Math.PI) / 180;
+    const pivot = this.selection.size ? rotationPivot(this.mol, this.selection) : undefined;
+    if (pivot) rotateAbout(this.mol, this.selection, pivot, rad);
+    else rotateAtoms(this.mol, this.targetAtoms(), rad);
     this.changed();
   }
 
@@ -482,19 +487,17 @@ export class Editor {
     if (pan) {
       mode = 'pan';
     } else if (isSelectTool(this.tool) && this.onHandle(model)) {
-      const pivot = selectionCenter(this.mol, this.selection)!;
+      const pivot = rotationPivot(this.mol, this.selection)!;
       mode = 'rotate';
       rot = { pivot, startAngle: angleOf(sub(model, pivot)), applied: 0 };
       this.rotateText = '0°';
     } else if (isSelectTool(this.tool)) {
       const ids = this.hitAtoms(h);
       if (ids.length) {
+        // Shift only adds; already-selected items stay selected.
         const already = ids.every((id) => this.selection.has(id));
-        if (e.shiftKey && already) ids.forEach((id) => this.selection.delete(id));
-        else {
-          if (!already && !e.shiftKey) this.selection.clear();
-          ids.forEach((id) => this.selection.add(id));
-        }
+        if (!already && !e.shiftKey) this.selection.clear();
+        ids.forEach((id) => this.selection.add(id));
         mode = 'move';
       } else if (!e.shiftKey && this.insideFrame(model)) {
         mode = 'move'; // drag anywhere inside the selection frame moves it
@@ -945,6 +948,7 @@ export class Editor {
         handle: rotating ? this.press!.last : frame.handle,
         angleText: rotating ? this.rotateText : undefined,
         hot: this.handleHot || rotating,
+        pivot: rotating ? this.press!.pivot : this.handleHot ? rotationPivot(this.mol, this.selection) : undefined,
       },
     });
   }

@@ -313,6 +313,38 @@ export function rotateAbout(mol: Molecule, ids: Iterable<number>, c: Vec, angle:
   });
 }
 
+/**
+ * Pivot for rotating a selection. If the selection is only part of a molecule,
+ * it turns about where it is attached to the rest (ChemDraw-like):
+ *  - all connecting bonds go to one unselected atom → that atom (bond lengths kept)
+ *  - all connecting bonds start at one selected atom → that atom
+ *  - otherwise → centre of the selected attachment atoms
+ * A selection with no bonds to the rest turns about its own centre.
+ */
+export function rotationPivot(mol: Molecule, ids: Iterable<number>): Vec | undefined {
+  const set = new Set(ids);
+  const inside = new Set<number>();
+  const outside = new Set<number>();
+  for (const b of mol.bonds.values()) {
+    const in1 = set.has(b.a1);
+    const in2 = set.has(b.a2);
+    if (in1 === in2) continue;
+    inside.add(in1 ? b.a1 : b.a2);
+    outside.add(in1 ? b.a2 : b.a1);
+  }
+  const at = (id: number) => {
+    const a = mol.atoms.get(id)!;
+    return { x: a.x, y: a.y };
+  };
+  if (outside.size === 1) return at([...outside][0]);
+  if (inside.size === 1) return at([...inside][0]);
+  if (inside.size > 1) {
+    const pts = [...inside].map(at);
+    return { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length };
+  }
+  return selectionCenter(mol, set);
+}
+
 /** Centroid of the given items, or undefined if none have coordinates. */
 export function selectionCenter(mol: Molecule, ids: Iterable<number>): Vec | undefined {
   const list = [...ids];

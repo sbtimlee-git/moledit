@@ -7,6 +7,7 @@ import {
   atomsInPolygon,
   pointInPolygon,
   rotateAbout,
+  rotationPivot,
   selectionBounds,
   startChain,
 } from './actions';
@@ -70,6 +71,41 @@ describe('lasso selection', () => {
     expect(ids).toContain(a.id);
     expect(ids).toContain(t.id);
     expect(ids).not.toContain(b.id);
+  });
+});
+
+describe('rotation pivot', () => {
+  it('a substituent turns about the unselected atom it hangs from', () => {
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    const b = m.addAtom('C', 40, 0);
+    const c = m.addAtom('C', 80, 0);
+    m.addBond(a.id, b.id, 1);
+    m.addBond(b.id, c.id, 1);
+    const p = rotationPivot(m, [b.id, c.id])!;
+    expect(p).toEqual({ x: 0, y: 0 });
+    rotateAbout(m, [b.id, c.id], p, Math.PI / 3);
+    expect(dist(m.atoms.get(a.id)!, m.atoms.get(b.id)!)).toBeCloseTo(40);
+  });
+
+  it('a whole molecule turns about its centre', () => {
+    const m = new Molecule();
+    const a = m.addAtom('C', 0, 0);
+    const b = m.addAtom('C', 40, 0);
+    m.addBond(a.id, b.id, 1);
+    expect(rotationPivot(m, [a.id, b.id])).toEqual({ x: 20, y: 0 });
+  });
+
+  it('a group joined through one selected atom turns about that atom', () => {
+    const m = new Molecule();
+    const hub = m.addAtom('C', 0, 0);
+    const x = m.addAtom('C', 40, 0);
+    const o1 = m.addAtom('C', -40, 0);
+    const o2 = m.addAtom('C', 0, 40);
+    m.addBond(hub.id, x.id, 1);
+    m.addBond(hub.id, o1.id, 1);
+    m.addBond(hub.id, o2.id, 1);
+    expect(rotationPivot(m, [hub.id, x.id])).toEqual({ x: 0, y: 0 });
   });
 });
 

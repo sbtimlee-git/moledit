@@ -34,7 +34,7 @@ export interface RenderState {
    * Selection frame with a rotation handle. `px` is one screen pixel in model
    * units so the handle keeps a constant on-screen size.
    */
-  selectionFrame?: { x0: number; y0: number; x1: number; y1: number; handle: Vec; px: number; angleText?: string; hot?: boolean };
+  selectionFrame?: { x0: number; y0: number; x1: number; y1: number; handle: Vec; px: number; angleText?: string; hot?: boolean; pivot?: Vec };
 }
 
 const DOUBLE_OFFSET = 6;
@@ -251,6 +251,13 @@ export function renderMolecule(mol: Molecule, state: RenderState = {}): string {
     out.push(
       `<path class="rotate-glyph" d="M ${f(s.handle.x - 3 * s.px)} ${f(s.handle.y - 1 * s.px)} A ${f(3 * s.px)} ${f(3 * s.px)} 0 1 1 ${f(s.handle.x)} ${f(s.handle.y + 3 * s.px)}"/>`,
     );
+    if (s.pivot) {
+      const { x, y } = s.pivot;
+      const r = 5 * s.px;
+      out.push(
+        `<g class="rotate-pivot"><circle cx="${f(x)}" cy="${f(y)}" r="${f(r)}"/><line x1="${f(x - 2 * r)}" y1="${f(y)}" x2="${f(x + 2 * r)}" y2="${f(y)}"/><line x1="${f(x)}" y1="${f(y - 2 * r)}" x2="${f(x)}" y2="${f(y + 2 * r)}"/></g>`,
+      );
+    }
     if (s.angleText) {
       out.push(
         `<text class="rotate-angle" x="${f(s.handle.x + 10 * s.px)}" y="${f(s.handle.y - 8 * s.px)}" font-size="${f(12 * s.px)}">${s.angleText}</text>`,

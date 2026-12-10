@@ -126,7 +126,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 #canvas .rotate-glyph { fill: none; stroke: var(--accent); stroke-width: 1.2; vector-effect: non-scaling-stroke; pointer-events: none; }
 #canvas .rotate-handle.hot + .rotate-glyph { stroke: #fff; }
 #canvas .rotate-angle { fill: var(--accent); font-family: system-ui, sans-serif; font-weight: 600; pointer-events: none; }
-#canvas.tool-eraser { cursor: cell; }
+#canvas .rotate-pivot { fill: none; stroke: #e8590c; stroke-width: 1.5; vector-effect: non-scaling-stroke; pointer-events: none; }
+#canvas.tool-eraser {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M14 3 L22 11 L12 21 L6 21 L2 17 Z' fill='%23ffffff' stroke='%23222' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M14 3 L22 11 L15.5 17.5 L7.5 9.5 Z' fill='%23f06595' stroke='%23222' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E") 4 19, cell;
+}
 
 .statusbar {
   grid-area: status;
