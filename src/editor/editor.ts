@@ -36,6 +36,7 @@ import {
   selectionBounds,
   setAtomElement,
   startChain,
+  toggleSelection,
 } from './actions';
 import type { BondTool } from './actions';
 import { RING_TOOLS, addRing, ringSpec, ringVertices } from './rings';
@@ -101,6 +102,7 @@ interface Press {
   bondId?: number;
   itemId?: number;
   dragging: boolean;
+  shift: boolean;
   startView: { tx: number; ty: number };
   /** Rotation gesture: pivot, starting pointer angle, angle applied so far. */
   pivot?: Vec;
@@ -492,19 +494,24 @@ export class Editor {
       rot = { pivot, startAngle: angleOf(sub(model, pivot)), applied: 0 };
       this.rotateText = '0°';
     } else if (isSelectTool(this.tool)) {
-      const ids = this.hitAtoms(h);
-      if (ids.length) {
-        // Shift only adds; already-selected items stay selected.
-        const already = ids.every((id) => this.selection.has(id));
-        if (!already && !e.shiftKey) this.selection.clear();
-        ids.forEach((id) => this.selection.add(id));
-        mode = 'move';
-      } else if (!e.shiftKey && this.insideFrame(model)) {
-        mode = 'move'; // drag anywhere inside the selection frame moves it
-      } else {
-        if (!e.shiftKey) this.selection.clear();
+      if (e.shiftKey) {
+        // Shift+click toggles the clicked item on release; Shift+drag toggles the region.
         mode = this.tool === 'lasso' ? 'lasso' : 'rubber';
         if (mode === 'lasso') this.lasso = [model];
+      } else {
+        const ids = this.hitAtoms(h);
+        if (ids.length) {
+          const already = ids.every((id) => this.selection.has(id));
+          if (!already) this.selection.clear();
+          ids.forEach((id) => this.selection.add(id));
+          mode = 'move';
+        } else if (this.insideFrame(model)) {
+          mode = 'move'; // drag anywhere inside the selection frame moves it
+        } else {
+          this.selection.clear();
+          mode = this.tool === 'lasso' ? 'lasso' : 'rubber';
+          if (mode === 'lasso') this.lasso = [model];
+        }
       }
       this.render();
     } else if (this.tool === 'eraser') {
@@ -519,6 +526,7 @@ export class Editor {
       last: model,
       ...h,
       dragging: false,
+      shift: e.shiftKey,
       startView: { tx: this.view.tx, ty: this.view.ty },
       ...rot,
     };
@@ -654,12 +662,25 @@ export class Editor {
     } else if (p.mode === 'rotate') {
       this.rotateText = undefined;
       this.changed();
-    } else if (p.mode === 'lasso') {
-      if (this.lasso && p.dragging) atomsInPolygon(this.mol, this.lasso).forEach((id) => this.selection.add(id));
+    } else if (p.mode === 'lasso' || p.mode === 'rubber') {
+      if (p.dragging) {
+        const ids =
+          p.mode === 'lasso' && this.lasso
+            ? atomsInPolygon(this.mol, this.lasso)
+            : p.mode === 'rubber' && this.rubber
+              ? atomsInRect(this.mol, this.rubber.a, this.rubber.b)
+              : [];
+        if (p.shift) toggleSelection(this.selection, ids);
+        else ids.forEach((id) => this.selection.add(id));
+      } else if (p.shift) {
+        const ids = this.hitAtoms(p);
+        if (ids.length) {
+          const already = ids.every((id) => this.selection.has(id));
+          if (already) ids.forEach((id) => this.selection.delete(id));
+          else ids.forEach((id) => this.selection.add(id));
+        }
+      }
       this.lasso = undefined;
-      this.render();
-    } else if (p.mode === 'rubber') {
-      if (this.rubber) atomsInRect(this.mol, this.rubber.a, this.rubber.b).forEach((id) => this.selection.add(id));
       this.rubber = undefined;
       this.render();
     } else if (p.mode === 'erase') {

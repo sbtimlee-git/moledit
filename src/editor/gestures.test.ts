@@ -10,6 +10,7 @@ import {
   rotationPivot,
   selectionBounds,
   startChain,
+  toggleSelection,
 } from './actions';
 import { addRing, ringVertices } from './rings';
 
@@ -71,6 +72,12 @@ describe('lasso selection', () => {
     expect(ids).toContain(a.id);
     expect(ids).toContain(t.id);
     expect(ids).not.toContain(b.id);
+  });
+
+  it('toggleSelection adds unselected ids and removes already-selected ones', () => {
+    const sel = new Set<number>([1, 2, 3]);
+    toggleSelection(sel, [2, 3, 4]);
+    expect([...sel].sort()).toEqual([1, 4]);
   });
 });
 

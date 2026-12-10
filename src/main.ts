@@ -48,13 +48,13 @@ const BOND_TOOLS: ToolDef[] = [
 const EDIT_TOOLS: ToolDef[] = [
   {
     tool: 'select',
-    title: '선택 — 클릭/드래그 영역 선택, Shift로 추가, 선택한 것 드래그로 이동, 위쪽 핸들로 회전, Delete로 삭제',
+    title: '선택 — 클릭/드래그 영역 선택, Shift로 추가/해제, 선택한 것 드래그로 이동, 위쪽 핸들로 회전, Delete로 삭제',
     key: 'V',
     icon: svgIcon('<rect x="3" y="3" width="18" height="18" rx="1" stroke-dasharray="3 2.5"/><path class="fill" d="M9 8 L9 19 L12 16 L14.5 20.5 L16 19.7 L13.6 15.3 L17.5 15 Z"/>'),
   },
   {
     tool: 'lasso',
-    title: '자유형 선택 — 드래그로 둘러싼 영역 선택, Shift로 추가, 위쪽 핸들로 회전',
+    title: '자유형 선택 — 드래그로 둘러싼 영역 선택, Shift로 추가/해제, 위쪽 핸들로 회전',
     key: 'Q',
     icon: svgIcon('<path stroke-dasharray="3 2.2" d="M7 15 C3 13 2.5 8 6 5.5 C9.5 3 16 3 19 6 C22 9 20 14 15 15 C12.5 15.6 10 15.5 8.5 15"/><path d="M8.5 15 C6.5 16 6.5 18.5 8.5 19.5 C9.5 20 10 21 9.5 22"/>'),
   },

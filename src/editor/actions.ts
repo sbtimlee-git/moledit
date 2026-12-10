@@ -253,6 +253,14 @@ export function atomsInRect(mol: Molecule, a: Vec, b: Vec): number[] {
   ].map((p) => p.id);
 }
 
+/** Toggle each id in a selection set (already selected → deselected, otherwise added). */
+export function toggleSelection(selection: Set<number>, ids: Iterable<number>): void {
+  for (const id of ids) {
+    if (selection.has(id)) selection.delete(id);
+    else selection.add(id);
+  }
+}
+
 /** Points of the given items (atoms, both arrow ends, text anchors). */
 function itemPoints(mol: Molecule, ids: Iterable<number>): Vec[] {
   const pts: Vec[] = [];

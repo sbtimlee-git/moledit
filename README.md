@@ -30,8 +30,8 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 
 | Action | Result |
 |---|---|
-| `V` select tool | Click / Shift-click / drag a rectangle; drag selected (or inside its frame) to move; `Delete` removes; `Ctrl+A`, `Esc` |
-| `Q` lasso tool | Drag a freehand outline to select what it encloses (Shift adds) |
+| `V` select tool | Click / drag a rectangle (`Shift` toggles: adds unselected, deselects already-selected); drag selected (or inside its frame) to move; `Delete` removes; `Ctrl+A`, `Esc` |
+| `Q` lasso tool | Drag a freehand outline to select what it encloses (`Shift` toggles) |
 | Rotation handle (⟳ above a selection) | Drag to rotate the selection about its centre; Shift snaps to 15° |
 | `Ctrl+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` | Undo / redo |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste under the cursor. Copy also puts SMILES on the system clipboard; pasting SMILES or Molfile text from other apps draws it |
