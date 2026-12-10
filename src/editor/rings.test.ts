@@ -62,6 +62,17 @@ describe('ring templates', () => {
     expect(noOverlaps(m)).toBe(true);
   });
 
+  it('ghost ring on a spiro atom avoids pointing inside either existing ring', () => {
+    const m = new Molecule();
+    const ids = addRing(m, { point: { x: 0, y: 0 } }, 'ring6');
+    addRing(m, { atomId: ids[0] }, 'ring6');
+    const preview = ringVertices(m, { atomId: ids[0] }, 6).slice(1);
+    const others = [...m.atoms.values()].filter((a) => a.id !== ids[0]);
+    for (const v of preview) {
+      for (const o of others) expect(dist(v, o)).toBeGreaterThan(BOND_LEN * 0.4);
+    }
+  });
+
   it('ring on a chain end includes the end atom (phenyl substituent)', () => {
     const m = new Molecule();
     const c1 = m.addAtom('C', 0, 0);

@@ -19,12 +19,12 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 - [x] Phase 1 — SVG canvas, bond drawing (single/double/triple/wedge/hash), pan/zoom
 - [x] Phase 2 — atom & functional group labels, charges, periodic table
 - [x] Phase 3 — ring templates (3–8, benzene; spiro & fused with Kekulé fitting)
-- [x] Selection (click / Shift / rubber band, drag to move, Delete) & eraser tool
+- [x] Selection (click / rectangle / freehand lasso, Shift toggle, drag to move, rotation handle with attachment-point pivot, Delete) & eraser tool (custom cursor)
 - [x] Phase 4 — undo/redo, copy/cut/paste, rotate/flip
 - [x] Phase 5 — info panel: formula, MW, exact mass, elemental analysis, fragments, SMILES (RDKit canonical)
 - [x] Phase 6 — import/export: MOL (V2000; V3000 read via RDKit), SDF, SMILES (2D layout by RDKit), MolEdit JSON, SVG, PNG; drag & drop; clipboard SMILES/Molfile; stereo from wedges; InChI/InChIKey
-
 - [x] Phase 7 — clean-up (RDKit layout, keeps ids/abbreviations/stereo), reaction & equilibrium arrows, text notes, reaction SMILES, PubChem name lookup, dark mode, autosave (localStorage), GitHub Pages deployment
+- [x] Editing polish — linear sp triple bonds, cursor-oriented ring placement, lasso selection, partial-selection attachment pivot
 
 ## Controls
 
@@ -32,7 +32,7 @@ npm run build:single # self-contained dist/moledit.html (open directly, no serve
 |---|---|
 | `V` select tool | Click / drag a rectangle (`Shift` toggles: adds unselected, deselects already-selected); drag selected (or inside its frame) to move; `Delete` removes; `Ctrl+A`, `Esc` |
 | `Q` lasso tool | Drag a freehand outline to select what it encloses (`Shift` toggles) |
-| Rotation handle (⟳ above a selection) | Drag to rotate the selection about its centre; Shift snaps to 15° |
+| Rotation handle (⟳ above a selection) | Drag to rotate (whole selection: about centre; partial selection: about the attachment atom/bond point; `Shift` snaps to 15°) |
 | `Ctrl+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` | Undo / redo |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste under the cursor. Copy also puts SMILES on the system clipboard; pasting SMILES or Molfile text from other apps draws it |
 | `Ctrl+O` / 📂 열기, drag & drop | Open `.mol`, `.sdf`, `.smi`, `.json` |

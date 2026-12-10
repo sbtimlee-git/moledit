@@ -4,7 +4,7 @@
  */
 import type { Molecule } from '../model/molecule';
 import { implicitHydrogens } from '../model/valence';
-import { BOND_LEN, add, angleOf, dot, fromAngle, perp, scale, sub } from '../geometry';
+import { BOND_LEN, add, angleOf, dist, dot, fromAngle, perp, scale, sub, wrapAngle } from '../geometry';
 import type { Vec } from '../geometry';
 import { MERGE_RADIUS, autoBondAngle, findAtomNear } from './actions';
 
@@ -69,7 +69,7 @@ export function ringVertices(mol: Molecule, target: RingTarget, n: number, orien
 
   if ('atomId' in target) {
     const a = mol.atoms.get(target.atomId)!;
-    const dir = orient.angle ?? (mol.neighbors(a.id).length ? autoBondAngle(mol, a.id) : -Math.PI / 2);
+    const dir = orient.angle ?? spiroDirection(mol, a.id, n);
     const center = add(a, fromAngle(dir, circumradius(n)));
     return polygon(center, dir + Math.PI, step, n);
   }
@@ -78,6 +78,44 @@ export function ringVertices(mol: Molecule, target: RingTarget, n: number, orien
   // When dragged, a vertex points at the cursor.
   const start = orient.angle ?? -Math.PI / 2 + (n % 4 === 0 ? Math.PI / n : 0);
   return polygon(target.point, start, step, n);
+}
+
+/**
+ * Automatic direction for a spiro ring on `atomId`: among the angular gaps
+ * between existing bonds, prefer directions whose new ring vertices do not
+ * collide with existing atoms (e.g. avoid pointing back inside a fused/spiro ring).
+ */
+function spiroDirection(mol: Molecule, atomId: number, n: number): number {
+  const a = mol.atoms.get(atomId)!;
+  const nbrs = mol.neighbors(atomId);
+  if (nbrs.length === 0) return -Math.PI / 2;
+  if (nbrs.length === 1) return autoBondAngle(mol, atomId);
+
+  const angles = nbrs.map((o) => wrapAngle(angleOf(sub(o, a)))).sort((x, y) => x - y);
+  const step = (2 * Math.PI) / n;
+  const r = circumradius(n);
+  const others = [...mol.atoms.values()].filter((o) => o.id !== atomId);
+
+  let bestDir = autoBondAngle(mol, atomId);
+  let bestScore = -Infinity;
+  for (let i = 0; i < angles.length; i++) {
+    const start = angles[i];
+    const next = i + 1 < angles.length ? angles[i + 1] : angles[0] + 2 * Math.PI;
+    const gap = next - start;
+    const dir = start + gap / 2;
+    const center = add(a, fromAngle(dir, r));
+    const newVerts = polygon(center, dir + Math.PI, step, n).slice(1);
+    let minD = Infinity;
+    for (const v of newVerts) {
+      for (const o of others) minD = Math.min(minD, dist(v, o));
+    }
+    const score = (minD < MERGE_RADIUS ? -1000 : 0) + Math.min(minD, BOND_LEN * 2) + gap * 10;
+    if (score > bestScore) {
+      bestScore = score;
+      bestDir = dir;
+    }
+  }
+  return bestDir;
 }
 
 /**
